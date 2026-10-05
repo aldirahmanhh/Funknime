@@ -1,0 +1,21 @@
+.bookmark-card { position: relative; }
+.empty-state-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  margin: 0 auto var(--space-4);
+  background: var(--surface-2);
+  border-radius: 50%;
+  color: var(--text-muted);
+}
+.bookmark-remove {
+  position: absolute; top: var(--space-2); right: var(--space-2); z-index: 2;
+  width: 32px; height: 32px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(10, 10, 16, 0.8); color: var(--text-secondary);
+  border: 1px solid var(--border-default); cursor: pointer;
+  backdrop-filter: blur(8px);
+}
+.bookmark-remove:hover { color: var(--text-primary); border-color: var(--accent); }

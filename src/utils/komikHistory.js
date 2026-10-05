@@ -5,11 +5,13 @@ const store = createHistoryStore('mrfunk_komik_history', 100, { idField: 'komikS
 /**
  * Parse chapter number from chapter slug.
  * e.g. "chapter-1", "chapter-1-2", "chapter-1.5" -> "1" or "1-2" or "1.5"
+ * Westmanga slugs carry a trailing "-bahasa-indonesia" suffix (stripped first).
  * @param {string} chapterSlug
  * @returns {string|null}
  */
 export const parseChapterNum = (chapterSlug) => {
-  return (chapterSlug || '').match(/-chapter-(\d+(?:[.-]\d+)?)$/i)?.[1] ?? null;
+  const s = String(chapterSlug || '').replace(/-bahasa-indonesia$/i, '');
+  return s.match(/-chapter-([\w.-]+)$/i)?.[1] ?? null;
 };
 
 /**

@@ -3,8 +3,8 @@ const isDev = import.meta.env?.DEV ?? false;
 const devLog = (...args) => { if (isDev) console.log(...args); };
 const devError = (...args) => { if (isDev) console.error(...args); };
 // Always-log helpers for debugging production issues
-export const logInfo = (...args) => console.info(...args);
-export const logError = (...args) => console.error(...args);
+export const logInfo = (...args) => { if (isDev) console.info(...args); };
+export const logError = (...args) => { if (isDev) console.error(...args); };
 
 const API_BASE_URL = 'https://www.sankavollerei.web.id/anime';
 
@@ -334,7 +334,7 @@ const providers = {
     search: (keyword) => fetchAnime(`/samehadaku/search?q=${encodeURIComponent(keyword)}`, 'samehadaku'),
     getAnimeDetail: (animeId) => fetchAnime(`/samehadaku/anime/${animeId}`, 'samehadaku'),
     getEpisodeDetail: (episodeId) => fetchAnime(`/samehadaku/episode/${episodeId}`, 'samehadaku', { priority: true }),
-    getStreamingServer: (serverId) => fetchAnime(`/samehadaku/server/${serverId}`, 'samehadaku'),
+    getStreamingServer: (serverId) => fetchAnime(`/samehadaku/server/${serverId}`, 'samehadaku', { priority: true }),
     getBatchList: () => fetchAnime('/samehadaku/batch', 'samehadaku'),
     getBatchDetail: (batchId) => fetchAnime(`/samehadaku/batch/${batchId}`, 'samehadaku'),
   },
@@ -490,6 +490,21 @@ export const animeAPI = {
      }
      return providerAPI.getStreamingServer(serverId);
    },
+
+  // Resolve one server entry to a playable URL through its OWN provider
+  // endpoint (never cross-call). Inline-URL entries (stream, donghua) need
+  // no /server call and play directly. Returns the URL string or null.
+  resolveServerUrl: async (provider, server) => {
+    if (server?.url) return server.url;
+    const href = String(server?.href || '');
+    const sid = server?.serverId || (href ? href.split('/').filter(Boolean).pop() : null);
+    if (!sid) return null;
+    const same = provider === 'samehadaku' || href.includes('/samehadaku/server/');
+    const target = same ? providers.samehadaku : providers.otakudesu;
+    if (!target?.getStreamingServer) return null;
+    const res = await target.getStreamingServer(sid);
+    return res?.data?.url || res?.url || null;
+  },
 
    // Get schedule (uses default provider)
    getSchedule: async () => {
@@ -817,11 +832,15 @@ export const animeAPI = {
 };
 
 // ═══════════════════════════════════════════════════════
-// COMIC API — bacakomik provider on the same Sanka domain.
+// COMIC API — westmanga provider on the same Sanka domain.
 // Reuses the same cache + rate limiter infra as animeAPI.
-// Base path: /comic/bacakomik
+// Base path: /comic/westmanga
+//
+// List endpoints return { data: [...], pagination: { current_page, last_page } }.
+// Genre filter takes a NUMERIC id (/genre/:id) — resolve via /genres first.
+// Detail chapters and chapter image lists are newest-first.
 // ═══════════════════════════════════════════════════════
-const COMIC_BASE_URL = 'https://www.sankavollerei.web.id/comic/bacakomik';
+const COMIC_BASE_URL = 'https://www.sankavollerei.web.id/comic/westmanga';
 
 const fetchComic = async (endpoint, { priority = false, signal } = {}) => {
   const url = `${COMIC_BASE_URL}${endpoint}`;
@@ -891,177 +910,214 @@ const fetchComic = async (endpoint, { priority = false, signal } = {}) => {
   return enqueue(doFetch);
 };
 
-// Normalize a bacakomik list/search item into a flat card shape.
-// bacakomik items: { title, slug, cover, chapter?, date?, type?, rating?, genre? }
-// Defensive: read both camelCase and snake_case since the API is inconsistent.
+// Normalize a westmanga list/search item into a flat card shape.
+// westmanga items: { title, slug, cover, country_id, status, rating,
+//   lastChapters?: [{ number, slug, updated_at: { formatted } }] }
+const COUNTRY_TYPE = { JP: 'Manga', KR: 'Manhwa', CN: 'Manhua' };
+const countryToType = (c) => COUNTRY_TYPE[String(c || '').toUpperCase()] || null;
+
 const normalizeComicItem = (item) => {
   if (!item || typeof item !== 'object') return null;
   const cover = item.cover ?? item.poster ?? item.image ?? item.thumbnail ?? '';
+  const last = Array.isArray(item.lastChapters) ? item.lastChapters[0] : null;
+  const chNum = last?.number ?? item.chapter ?? item.latestChapter ?? null;
   return {
     slug: item.slug ?? '',
     title: item.title ?? item.name ?? 'Untitled',
     poster: cover,
     image: cover,
-    chapter: item.chapter ?? item.latestChapter ?? null,
-    date: item.date ?? item.time_ago ?? null,
-    type: item.type ?? null,
+    chapter: chNum != null ? `Ch. ${chNum}` : null,
+    date: last?.updated_at?.formatted ?? last?.created_at?.formatted ?? item.date ?? null,
+    type: countryToType(item.country_id) ?? item.type ?? null,
+    country: String(item.country_id || item.country || '').toUpperCase() || null,
     rating: item.rating ?? null,
     genre: item.genre ?? null,
     provider: 'comic',
   };
 };
 
+// Westmanga list endpoints share one envelope:
+// { data: [...], pagination: { current_page, last_page } }.
+// Upstream page-number pagination drifts on a live catalog (same slug can
+// reappear on the next page), so dedupe within the page by slug.
+const normalizeComicPage = (data, page) => {
+  const seen = new Set();
+  const comics = (Array.isArray(data?.data) ? data.data : [])
+    .map(normalizeComicItem)
+    .filter((c) => {
+      if (!c) return false;
+      const key = c.slug || c.title;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  const cur = data?.pagination?.current_page ?? page;
+  const last = data?.pagination?.last_page ?? page;
+  return { comics, hasMore: cur < last, currentPage: cur, raw: data };
+};
+
+// Append a fetched page without duplicating slugs already shown. Upstream
+// page-number pagination drifts on a live catalog, so load-more would
+// otherwise render the same card twice.
+export const appendUniqueComics = (prev, next) => {
+  const seen = new Set((Array.isArray(prev) ? prev : []).map((c) => c?.slug || c?.title));
+  const fresh = (Array.isArray(next) ? next : []).filter((c) => {
+    const key = c?.slug || c?.title;
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return [...(Array.isArray(prev) ? prev : []), ...fresh];
+};
+
+// Westmanga genre filter takes a NUMERIC id (/genre/:id). Resolve legacy
+// slugs ("action") through /genres so old bookmarks keep working.
+const resolveWestGenreId = async (slugOrId, signal) => {
+  if (/^\d+$/.test(String(slugOrId ?? ''))) return String(slugOrId);
+  const data = await fetchComic('/genres', { signal });
+  const list = Array.isArray(data?.data) ? data.data : [];
+  const q = String(slugOrId || '').toLowerCase();
+  const hit = list.find((g) => String(g.slug || '').toLowerCase() === q || String(g.name || '').toLowerCase() === q);
+  return hit ? String(hit.id) : null;
+};
+
 export const comicAPI = {
-  // Latest comics (terbaru) — paginated via ?page=N
+  // Latest comics — /latest?page=N, envelope { data, pagination }.
   getComicTerbaru: async (page = 1, { signal } = {}) => {
-    const path = page > 1 ? `/latest?page=${page}` : '/latest';
-    const data = await fetchComic(path, { signal });
-    const comics = (data?.komikList ?? []).map(normalizeComicItem).filter(Boolean);
-    return {
-      comics,
-      hasMore: data?.hasNextPage ?? false,
-      currentPage: data?.currentPage ?? page,
-      raw: data,
-    };
+    const data = await fetchComic(`/latest?page=${page}`, { signal });
+    return normalizeComicPage(data, page);
   },
 
-  // Popular comics
+  // Popular comics — /popular?page=1, same envelope.
   getComicPopuler: async ({ signal } = {}) => {
-    const data = await fetchComic('/populer', { signal });
-    const comics = (data?.komikList ?? []).map(normalizeComicItem).filter(Boolean);
-    return {
-      comics,
-      hasMore: data?.hasNextPage ?? false,
-      currentPage: data?.currentPage ?? 1,
-      raw: data,
-    };
+    const data = await fetchComic('/popular?page=1', { signal });
+    return normalizeComicPage(data, 1);
   },
 
-  // Search comics — path param, URL-encoded. Supports pagination via ?page=N
+  // Search comics — /search?q=...&page=N, envelope { data, pagination }.
   searchComics: async (query, { page = 1, signal } = {}) => {
     if (!query?.trim()) return { comics: [], hasMore: false, raw: null };
     const q = encodeURIComponent(query.trim());
-    const data = await fetchComic(`/search/${q}?page=${page}`, { signal });
-    const comics = (data?.komikList ?? []).map(normalizeComicItem).filter(Boolean);
-    return {
-      comics,
-      hasMore: data?.hasNextPage ?? false,
-      currentPage: data?.currentPage ?? 1,
-      raw: data,
-    };
+    const data = await fetchComic(`/search?q=${q}&page=${page}`, { signal });
+    return normalizeComicPage(data, page);
   },
 
-  // All genres — flat array of { title, slug }
+  // All genres — /genres returns { data: [{ id, name, slug }] }.
+  // slug falls back to the numeric id: the genre filter needs numbers.
   getComicGenres: async ({ signal } = {}) => {
     const data = await fetchComic('/genres', { signal });
-    const genres = data?.genres ?? [];
-    return genres
-      .filter(g => g && (g.slug || g.title))
-      .map(g => ({ slug: g.slug ?? '', title: g.title ?? g.slug ?? '' }));
+    const list = Array.isArray(data?.data) ? data.data : [];
+    return list
+      .filter((g) => g && (g.slug || g.name || g.id != null))
+      .map((g) => ({ slug: g.slug || String(g.id), title: g.name ?? g.slug ?? String(g.id) }));
   },
 
-  // Comics by genre — /genre/{slug}?page=N (singular 'genre', not 'genres')
-  // Same response shape as latest/populer: komikList[] + hasNextPage + currentPage
+  // Comics by genre — /genre/:id?page=N (NUMERIC id, slugs resolved first).
   getComicByGenre: async (genreSlug, page = 1, { signal } = {}) => {
     if (!genreSlug) return { comics: [], hasMore: false, currentPage: 1, raw: null };
-    const data = await fetchComic(`/genre/${genreSlug}?page=${page}`, { signal });
-    const comics = (data?.komikList ?? []).map(normalizeComicItem).filter(Boolean);
-    return {
-      comics,
-      hasMore: data?.hasNextPage ?? false,
-      currentPage: data?.currentPage ?? page,
-      raw: data,
-    };
+    const id = await resolveWestGenreId(genreSlug, signal);
+    if (!id) return { comics: [], hasMore: false, currentPage: page, raw: null };
+    const data = await fetchComic(`/genre/${id}?page=${page}`, { signal });
+    return normalizeComicPage(data, page);
   },
 
-  // Comic detail + chapter list
-  // Response: { detail: { title, cover, rating, otherTitle, status, type, author,
-  //   artist, release, series, reader, synopsis, genres[], chapters[] } }
-  // chapters are newest-first (Ch.N first, Ch.1 last)
+  // Comic detail — /detail/:slug returns { data: { title, alternative_name,
+  // sinopsis, cover, author, status, country_id, genres: [{ id, name }],
+  // chapters: [{ number, slug, updated_at }] } }, chapters newest-first.
+  // Genres map to their numeric id: the genre filter needs numbers.
   getComicDetail: async (slug, { signal } = {}) => {
     const data = await fetchComic(`/detail/${slug}`, { signal });
-    const detail = data?.detail ?? data;
+    const d = data?.data ?? {};
+    const chapters = (Array.isArray(d.chapters) ? d.chapters : []).map((ch) => ({
+      slug: ch.slug ?? '',
+      title: ch.number != null ? `Chapter ${ch.number}` : (ch.slug ?? 'Chapter ?'),
+      number: ch.number ?? null,
+      date: ch.updated_at?.formatted ?? ch.created_at?.formatted ?? null,
+    }));
+    const statusRaw = String(d.status ?? '');
     return {
-      ...detail,
+      title: d.title ?? 'Unknown Title',
+      cover: d.cover ?? '',
+      poster: d.cover ?? '',
+      rating: d.rating ?? null,
+      otherTitle: d.alternative_name ?? '',
+      status: statusRaw ? statusRaw.charAt(0).toUpperCase() + statusRaw.slice(1) : null,
+      type: countryToType(d.country_id) ?? 'Komik',
+      country: String(d.country_id || '').toUpperCase() || null,
+      author: d.author ?? null,
+      artist: null,
+      release: null,
+      synopsis: d.sinopsis ?? d.synopsis ?? '',
+      series: null,
+      reader: null,
+      genres: (Array.isArray(d.genres) ? d.genres : []).map((g) => ({
+        slug: g.id != null ? String(g.id) : (g.slug || ''),
+        title: g.name ?? g.title ?? g.slug ?? '',
+      })),
+      chapters,
       provider: 'comic',
       raw: data,
     };
   },
 
-  // Read chapter — priority: true to skip rate-limit queue (LCP-critical)
-  // Response: { title, images[], navigation: { next, prev } }
+  // Read chapter — /chapter/:slug returns
+  // { data: { number, title, content: { title, cover },
+  //   chapters: [...full list, newest-first], images: [url, ...] } }.
+  // No prev/next in the payload: derive from the chapter list (newest-first,
+  // so the older chapter is the next index, the newer one the previous).
   getComicChapter: async (chapterSlug, { signal } = {}) => {
     const data = await fetchComic(`/chapter/${chapterSlug}`, { signal, priority: true });
-    // Normalize navigation: bacakomik uses { next, prev } (may be null at ends)
-    const nav = data?.navigation ?? {};
+    const d = data?.data ?? {};
+    const images = (Array.isArray(d.images) ? d.images : []).filter((u) => typeof u === 'string' && u);
+    const list = Array.isArray(d.chapters) ? d.chapters : [];
+    const idx = list.findIndex((ch) => ch.slug === (d.slug || chapterSlug));
     return {
-      title: data?.title ?? '',
-      images: Array.isArray(data?.images) ? data.images : [],
+      title: d.title ?? '',
+      number: d.number ?? null,
+      cover: d.content?.cover ?? null,
+      images,
       navigation: {
-        next: nav.next ?? null,
-        prev: nav.prev ?? null,
+        prev: idx >= 0 ? (list[idx + 1]?.slug ?? null) : null,
+        next: idx >= 0 ? (list[idx - 1]?.slug ?? null) : null,
       },
       raw: data,
     };
   },
 
-  // Recommendations
+  // Recommendations — westmanga has no dedicated endpoint: use the all-time
+  // popular shelf from /home (cached under the same infra).
   getComicRecommendations: async ({ signal } = {}) => {
-    const data = await fetchComic('/recomen', { signal });
-    const comics = (data?.komikList ?? []).map(normalizeComicItem).filter(Boolean);
+    const data = await fetchComic('/home', { signal });
+    const pop = data?.data?.popular;
+    const pool = Array.isArray(pop?.all_time) ? pop.all_time : (Array.isArray(pop) ? pop : (data?.data?.mirror_update ?? []));
+    const comics = pool.slice(0, 12).map(normalizeComicItem).filter(Boolean);
     return { comics, raw: data };
   },
 
-  // Colored comics (komik berwarna) — paginated by path param
+  // Colored comics (komik berwarna) — /colored?page=N, same list envelope.
   getComicBerwarna: async (page = 1, { signal } = {}) => {
-    const data = await fetchComic(`/komikberwarna/${page}`, { signal });
-    const comics = (data?.komikList ?? []).map(normalizeComicItem).filter(Boolean);
-    return {
-      comics,
-      hasMore: data?.hasNextPage ?? false,
-      currentPage: data?.currentPage ?? page,
-      raw: data,
-    };
+    const data = await fetchComic(`/colored?page=${page}`, { signal });
+    return normalizeComicPage(data, page);
   },
 
-  // Filter metadata (status, type, genre, author, artist, release, orderby)
-  // Returns { title, value } arrays for each filter — NO comic items.
-  getComicFilters: async ({ signal } = {}) => {
-    const data = await fetchComic('/list', { signal });
-    const pick = (arr) => Array.isArray(arr)
-      ? arr.filter(v => v && (v.value || v.title)).map(v => ({ title: v.title ?? v.value ?? '', value: v.value ?? '' }))
-      : [];
-    return {
-      status: pick(data?.status),
-      type: pick(data?.type),
-      genres: pick(data?.genres),
-      author: pick(data?.author),
-      artist: pick(data?.artist),
-      release: pick(data?.release),
-      orderby: pick(data?.orderby),
-      raw: data,
-    };
-  },
+  // Westmanga exposes no filter-metadata endpoint; keep the shape for callers.
+  getComicFilters: async () => ({
+    status: [], type: [], genres: [], author: [], artist: [], release: [], orderby: [], raw: null,
+  }),
 
-  // Top/ranking — /top (no pagination, same shape as populer)
-  // Response: komikList[] with {title, slug, cover, rating}
+  // Top/ranking — /popular?page=1 doubles as the popular shelf.
   getComicTop: async ({ signal } = {}) => {
-    const data = await fetchComic('/top', { signal });
-    const comics = (data?.komikList ?? []).map(normalizeComicItem).filter(Boolean);
-    return { comics, raw: data };
+    const data = await fetchComic('/popular?page=1', { signal });
+    return normalizeComicPage(data, 1);
   },
 
-  // Filter by type — /only/{type}?page=N (type: manga/manhwa/manhua)
-  // Same response shape as latest: komikList[] with {title, slug, cover, chapter, date, type}
+  // Filter by type — /manga, /manhwa, /manhua (by country JP/KR/CN).
   getComicByType: async (type, page = 1, { signal } = {}) => {
     if (!type) return { comics: [], hasMore: false, currentPage: 1, raw: null };
-    const data = await fetchComic(`/only/${type}?page=${page}`, { signal });
-    const comics = (data?.komikList ?? []).map(normalizeComicItem).filter(Boolean);
-    return {
-      comics,
-      hasMore: data?.hasNextPage ?? false,
-      currentPage: data?.currentPage ?? page,
-      raw: data,
-    };
+    const t = String(type).toLowerCase();
+    const path = t === 'manga' ? 'manga' : t === 'manhwa' ? 'manhwa' : t === 'manhua' ? 'manhua' : null;
+    if (!path) return { comics: [], hasMore: false, currentPage: page, raw: null };
+    const data = await fetchComic(`/${path}?page=${page}`, { signal });
+    return normalizeComicPage(data, page);
   },
 };

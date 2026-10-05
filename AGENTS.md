@@ -70,7 +70,9 @@ Operational notes for OpenCode sessions on this repo.
 ## External services
 
 - Anime/donghua data: `https://www.sankavollerei.web.id/anime`; komik lives
-  under `/comic/bacakomik` on the same domain (`COMIC_BASE_URL` in api.js).
+  under `/comic/westmanga` on the same domain (`COMIC_BASE_URL` in api.js).
+  Genre filter takes numeric ids (`/genre/:id`); slugs resolve via `/genres`.
+  Chapter lists + reader images are newest-first; nav derives from the list.
   Free tier ~50 req/min — the in-app limiter targets 40 to stay clear of 429.
 - Trakteer: `https://api.trakteer.id/v1/public`. Never call directly from
   the client — go through `/api/trakteer`. The API key must stay server-side.

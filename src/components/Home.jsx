@@ -11,6 +11,7 @@ import { getKomikHistory, parseChapterNum } from '../utils/komikHistory';
 import { mergeAnimeLists } from '../utils/animeUtils';
 import { getHighResPoster } from '../utils/imageOptim';
 import Icon from './Icon';
+import ComicTypeBadge from './ComicTypeBadge';
 import './Home.css';
 
 const DAY_ORDER = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
@@ -48,13 +49,13 @@ const placeholderImg = (text) =>
   )}`;
 
 const HomeKomikCard = ({ comic }) => {
-  const { slug, title, poster, chapter, type, rating } = comic;
+  const { slug, title, poster, chapter, type, country, rating } = comic;
   const highRes = getHighResPoster(poster);
   const posterUrl = highRes ? proxyImage(highRes) : placeholderImg(title);
   return (
     <Link to={`/komik/${slug}`} className="anime-card card" title={title}>
       <div className="card-image-wrapper">
-        {type && <span className="anime-card-badge anime-card-badge--ongoing">{type}</span>}
+        <ComicTypeBadge type={type} country={country} />
         <img
           src={posterUrl}
           alt={title}
@@ -286,7 +287,7 @@ const Home = () => {
           <div className="home-rail-scroll">
             {watchHistory.slice(0, 12).map((item, idx) => (
               <div className="home-rail-card" key={`${item.animeId}-${item.episodeId}-${idx}`}>
-                <Link to={`/watch/${item.episodeId}`} state={{ provider: item.provider, backAnimeId: item.animeId }} className="anime-card card">
+                <Link to={{ pathname: `/watch/${item.episodeId}`, search: item.provider ? `?provider=${item.provider}` : '' }} state={{ provider: item.provider, backAnimeId: item.animeId }} className="anime-card card">
                   <div className="card-image-wrapper">
                     <span className="anime-card-badge anime-card-badge--ongoing">Lanjut</span>
                     {item.poster ? <img src={getHighResPoster(item.poster)} alt={item.animeTitle} className="poster" loading="lazy" decoding="async" width={320} height={480} sizes="(max-width: 480px) 44vw, (max-width: 768px) 28vw, (max-width: 1024px) 18vw, 158px" /> : <div className="home-watch-placeholder"><Icon name="play" size={24} /></div>}
@@ -319,7 +320,7 @@ const Home = () => {
           <div className="home-rail-scroll">
             {donghuaHistory.slice(0, 8).map((item, idx) => (
               <div className="home-rail-card" key={`${item.animeId}-${item.episodeId}-${idx}`}>
-                <Link to={`/watch/${item.episodeId}`} state={{ provider: 'donghua', backAnimeId: item.animeId }} className="anime-card card">
+                <Link to={`/watch/${item.episodeId}?provider=donghua`} state={{ provider: 'donghua', backAnimeId: item.animeId }} className="anime-card card">
                   <div className="card-image-wrapper">
                     <span className="anime-card-badge anime-card-badge--ongoing">Donghua · Lanjut</span>
                     {item.poster ? <img src={getHighResPoster(item.poster)} alt={item.animeTitle} className="poster" loading="lazy" decoding="async" width={320} height={480} sizes="(max-width: 480px) 44vw, (max-width: 768px) 28vw, (max-width: 1024px) 18vw, 158px" referrerPolicy="no-referrer" onError={(e)=>{e.target.style.opacity='0.5'}} /> : <div className="home-watch-placeholder"><Icon name="monitor" size={24} /></div>}
@@ -548,12 +549,12 @@ const Home = () => {
         </section>
       )}
 
-      {/* Donate band — inline, replaces timed popup */}
+      {/* Donate band: inline, replaces timed popup */}
       <section className="home-donate-band" aria-label="Dukung MrFunk">
         <div className="home-donate-band-inner">
           <Icon name="heart" size={28} className="home-donate-band-icon" />
           <h2 className="home-donate-band-title">Dukung MrFunk</h2>
-          <p className="home-donate-band-text">Gratis selamanya — dukungan kamu membantu biaya server.</p>
+          <p className="home-donate-band-text">Gratis selamanya. Dukungan kamu membantu biaya server.</p>
           <a href="https://teer.id/anrizz" target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-large">
             Trakteer Sekarang
           </a>

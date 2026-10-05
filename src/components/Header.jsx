@@ -58,6 +58,7 @@ const Header = () => {
     ]},
     { to: '/schedule', label: 'Jadwal' },
     { to: '/history', label: 'Riwayat' },
+    { to: '/bookmark', label: 'Bookmark' },
   ];
 
   return (

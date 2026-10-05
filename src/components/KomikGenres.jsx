@@ -1,8 +1,9 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { comicAPI } from '../services/api';
+import { comicAPI, appendUniqueComics } from '../services/api';
 import ErrorPage from './ErrorPage';
 import Icon from './Icon';
+import ComicTypeBadge from './ComicTypeBadge';
 import './KomikGenres.css';
 
 const isDev = typeof import.meta !== 'undefined' && import.meta.env?.DEV;
@@ -25,12 +26,12 @@ const placeholderImg = (text) =>
   )}`;
 
 const GenreComicCard = ({ comic }) => {
-  const { slug, title, poster, rating, type } = comic;
+  const { slug, title, poster, rating, type, country } = comic;
   const posterUrl = poster ? proxyImage(poster) : placeholderImg(title);
   return (
     <Link to={`/komik/${slug}`} className="anime-card card komik-card" title={title}>
       <div className="card-image-wrapper">
-        {type && <span className="anime-card-badge anime-card-badge--ongoing">{type}</span>}
+        <ComicTypeBadge type={type} country={country} />
         <img
           src={posterUrl}
           alt={`${title} poster`}
@@ -136,7 +137,7 @@ const KomikGenres = () => {
     setLoadingMore(true);
     try {
       const res = await comicAPI.getComicByGenre(selectedGenre, nextPage);
-      setComics((prev) => [...prev, ...res.comics]);
+      setComics((prev) => appendUniqueComics(prev, res.comics));
       setHasMore(res.hasMore);
       setPage(nextPage);
     } catch (err) {

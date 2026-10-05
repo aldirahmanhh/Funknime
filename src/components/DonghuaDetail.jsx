@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { animeAPI } from '../services/api';
 import { getDonghuaHistory, formatTime } from '../utils/donghuaHistory';
+import { isBookmarked, toggleBookmark } from '../utils/bookmarks';
 import { isJunkTitle } from '../utils/historyFactory';
 import Icon from './Icon';
 import './DonghuaDetail.css';
@@ -16,6 +17,8 @@ const DonghuaDetail = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [epSearch, setEpSearch] = useState('');
+  const [saved, setSaved] = useState(false);
+  useEffect(() => { setSaved(slug ? isBookmarked('donghua', slug) : false); }, [slug]);
 
   useEffect(() => {
     if (!slug) return;
@@ -87,7 +90,7 @@ const DonghuaDetail = () => {
   const genres      = donghua.genres ?? donghua.genreList ?? [];
   const episodes    = (donghua.episodes_list ?? donghua.episodes ?? donghua.episodeList ?? [])
     // Drop scraped non-episode posts (shortlink tutorials, [ADS] stubs) so
-    // users can't open them — and they never reach watch history.
+    // users can't open them, and they never reach watch history.
     .filter((ep) => !isJunkTitle(ep.episode ?? ep.title ?? ''));
 
   const firstEp  = episodes.length > 0 ? episodes[episodes.length - 1] : null;
@@ -112,6 +115,15 @@ const DonghuaDetail = () => {
   })();
 
   devLog('[DonghuaDetail] data:', donghua);
+
+  const handleBookmark = () => {
+    setSaved(toggleBookmark('donghua', {
+      id: slug,
+      title,
+      poster,
+      url: `/donghua/${slug}`,
+    }));
+  };
 
   return (
     <article className="dd main-container" aria-labelledby="dd-title">
@@ -198,19 +210,27 @@ const DonghuaDetail = () => {
 
             {episodes.length > 0 && (
               <div className="dd-cta" role="group" aria-label="Mulai menonton">
-                <Link to={`/watch/${firstSlug}`} className="btn btn-primary">
+                <Link to={`/watch/${firstSlug}?provider=donghua`} className="btn btn-primary">
                   <Icon name="play" size={16} /> Episode 1
                 </Link>
                 {episodes.length > 1 && (
-                  <Link to={`/watch/${latestSlug}`} className="btn btn-secondary">
+                  <Link to={`/watch/${latestSlug}?provider=donghua`} className="btn btn-secondary">
                     Episode Terbaru
                   </Link>
                 )}
                 {lastWatch?.episodeId && lastWatch.episodeId !== firstSlug && lastWatch.episodeId !== latestSlug && (
-                  <Link to={`/watch/${lastWatch.episodeId}`} className="btn btn-secondary" style={{ borderColor: 'var(--accent)' }}>
+                  <Link to={`/watch/${lastWatch.episodeId}?provider=donghua`} className="btn btn-secondary" style={{ borderColor: 'var(--accent)' }}>
                     <Icon name="clock" size={16} /> Lanjut {lastWatch.episodeTitle || lastWatch.episodeId}
                   </Link>
                 )}
+                <button
+                  type="button"
+                  className={`btn ${saved ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={handleBookmark}
+                  aria-pressed={saved}
+                >
+                  <Icon name={saved ? 'bookmark-filled' : 'bookmark'} size={16} /> {saved ? 'Tersimpan' : 'Bookmark'}
+                </button>
               </div>
             )}
             {lastWatch?.episodeId && lastWatch.currentTime > 5 && (
@@ -264,7 +284,7 @@ const DonghuaDetail = () => {
                 return (
                   <Link
                     key={epSlug || idx}
-                    to={`/watch/${epSlug}`}
+                    to={`/watch/${epSlug}?provider=donghua`}
                     className="episode-item"
                     aria-label={`Tonton ${epTitle}`}
                   >

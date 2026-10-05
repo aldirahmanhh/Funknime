@@ -79,6 +79,31 @@ const PATHS = {
   refresh: <path d="M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6" />,
   'wifi-off': <path d="M3 3l18 18M8.5 16.4a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 3-2M2 8.8A15 15 0 0 1 7 6M22 8.8a15 15 0 0 0-9.5-2.7M12 20h.01" />,
   history: <path d="M3 12a9 9 0 1 0 9-9 9 9 0 0 0-7.6 4.2M3 3v5h5m4-1v5l3.5 2" />,
+  bookmark: <path d="M6 3.5h12V21l-6-4.2L6 21z" />,
+  'bookmark-filled': <path d="M6 3.5h12V21l-6-4.2L6 21z" fill="currentColor" stroke="none" />,
+  'flag-jp': (
+    <>
+      <rect x="3" y="6.5" width="18" height="11" rx="1.5" fill="#F2F2F7" stroke="none" />
+      <circle cx="12" cy="12" r="3" fill="#BC002D" stroke="none" />
+    </>
+  ),
+  'flag-kr': (
+    <>
+      <rect x="3" y="6.5" width="18" height="11" rx="1.5" fill="#F2F2F7" stroke="none" />
+      <circle cx="12" cy="12" r="2.8" fill="#CD2E3A" stroke="none" />
+      <path d="M9.2 12a2.8 2.8 0 0 0 5.6 0z" fill="#0047A0" stroke="none" />
+      <path d="M5.6 8.6l1.4 1M18.4 8.6l-1.4 1M5.6 15.4l1.4-1M18.4 15.4l-1.4-1" stroke="#12121A" strokeWidth="1.1" />
+    </>
+  ),
+  'flag-cn': (
+    <>
+      <rect x="3" y="6.5" width="18" height="11" rx="1.5" fill="#DE2910" stroke="none" />
+      <path d="M7.2 9.3l.8 1.7 1.9.3-1.4 1.3.4 1.9-1.7-.9-1.7.9.3-1.9-1.4-1.3 1.9-.3z" fill="#FFDE00" stroke="none" />
+      <circle cx="10.6" cy="9.4" r=".7" fill="#FFDE00" stroke="none" />
+      <circle cx="11.6" cy="11.4" r=".7" fill="#FFDE00" stroke="none" />
+      <circle cx="10.6" cy="13.6" r=".7" fill="#FFDE00" stroke="none" />
+    </>
+  ),
   list: <path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01" />,
   sparkle: <path d="M12 3v4m0 10v4m-9-9h4m10 0h4M5.6 5.6l2.8 2.8m7.2 7.2 2.8 2.8m0-12.8-2.8 2.8M8.4 15.6l-2.8 2.8" />,
 };

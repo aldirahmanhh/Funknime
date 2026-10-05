@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
+import { useParams, Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { animeAPI } from '../services/api';
 import { addToWatchHistory, updateWatchProgress, getWatchProgress } from '../utils/watchHistory';
 import { addDonghuaHistory, updateDonghuaProgress, getDonghuaProgress } from '../utils/donghuaHistory';
@@ -15,7 +15,6 @@ import Icon from './Icon';
 const isDev = typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.DEV;
 const devWarn = (...args) => { if (isDev) console.warn(...args); };
 const devLog = (...args) => { if (isDev) console.log(...args); };
-
 const Player = createPlayer({ features: videoFeatures });
 
 // Streaming URLs from the API (desustream, vidhide, filedon, ...) are HTML
@@ -23,17 +22,24 @@ const Player = createPlayer({ features: videoFeatures });
 // always errors. Only .mp4/.m3u8/.webm (or blob:) may use the native player;
 // everything else must render as an iframe immediately instead of failing
 // through 3 video-error retries first.
+// Halaman embed desustream (label server odstream/ondesuhd/updesu) diblokir
+// untuk iframe lintas domain, jadi diproksi lewat /api/desustream-page
+// (same-origin, header pemblokir dibuang) supaya main di dalam player kita
+// dengan IP penonton sendiri.
+const toProxiedDesustreamUrl = (url) =>
+  `/api/desustream-page?url=${encodeURIComponent(url)}`;
 const isDirectVideoUrl = (url) => {
   if (!url || typeof url !== 'string') return false;
   if (url.startsWith('blob:')) return true;
+  // URL proksi halaman same-origin selalu berupa HTML, jadi selalu iframe.
+  if (url.startsWith('/api/desustream-page')) return false;
   const clean = url.split('?')[0].split('#')[0].toLowerCase();
   return /\.(mp4|m3u8|webm|mkv|ogv|mov)$/.test(clean);
 };
-
 // Hosts verified (2026-09-26) to send `frame-ancestors` limited to
 // otakudesu/desustream domains, so their embeds can NEVER render inside an
-// iframe on our domain. Auto-pick must prefer other servers (vidhide,
-// mega, ...) and only fall back to these when nothing else resolves.
+// iframe on our domain. Blocked URLs play through the /api/desustream-page
+// same-origin proxy instead (headers stripped, viewer IP preserved).
 const BLOCKED_EMBED_HOSTS = ['desustream.com', 'desustream.net', 'desustream.info', 'desustream.me'];
 const isBlockedEmbedUrl = (url) => {
   try {
@@ -44,6 +50,64 @@ const isBlockedEmbedUrl = (url) => {
   }
 };
 
+const WATCH_PROVIDERS = ['otakudesu', 'samehadaku', 'stream', 'donghua'];
+
+// Normalize any provider episode payload to one server model:
+// { ...raw, provider, defaultStreamingUrl, server: { qualities: [
+//   { title, serverList: [{ title, serverId, href, url, provider }] }] } }
+// Otakudesu/Samehadaku entries carry serverId/href and resolve via their
+// OWN /server/:id endpoint; Stream/Donghua carry inline URLs and play
+// directly (no /server call, never cross-call providers).
+const normalizeProviderEpisode = (provider, payload) => {
+  if (!payload || typeof payload !== 'object') return null;
+  if (provider === 'stream') {
+    const links = (Array.isArray(payload.stream_links) ? payload.stream_links : [])
+      .map((l) => ({ title: l.server || 'Server', url: l.url, provider: 'stream' }))
+      .filter((s) => s.url);
+    return {
+      ...payload,
+      provider: 'stream',
+      defaultStreamingUrl: links[0]?.url || '',
+      server: { qualities: links.length ? [{ title: 'Streaming', serverList: links }] : [] },
+      navigation: {
+        previous_episode: payload.prev_slug ? { slug: payload.prev_slug } : null,
+        next_episode: payload.next_slug ? { slug: payload.next_slug } : null,
+      },
+    };
+  }
+  if (provider === 'samehadaku' || provider === 'otakudesu') {
+    let qualities = Array.isArray(payload.server?.qualities) ? payload.server.qualities : [];
+    if (qualities.length === 0 && Array.isArray(payload.servers)) {
+      const qm = new Map();
+      payload.servers.forEach((s) => {
+        const q = s.quality || s.resolution || 'Default';
+        if (!qm.has(q)) qm.set(q, []);
+        qm.get(q).push(s);
+      });
+      qualities = Array.from(qm.entries()).map(([q, sl]) => ({ title: q, serverList: sl }));
+    }
+    if (qualities.length === 0 && Array.isArray(payload.stream_links)) {
+      qualities = [{ title: 'Streaming', serverList: payload.stream_links }];
+    }
+    const serverList = qualities
+      .map((q) => ({
+        title: q.title || 'Default',
+        serverList: (Array.isArray(q.serverList) ? q.serverList : [])
+          .map((s) => ({
+            title: s.title || s.name || s.server || 'Server',
+            serverId: s.serverId || s.id || null,
+            href: s.href || null,
+            url: s.url || null,
+            provider,
+          }))
+          .filter((s) => s.url || s.serverId || s.href),
+      }))
+      .filter((q) => q.serverList.length > 0);
+    return { ...payload, provider, server: { qualities: serverList } };
+  }
+  return null;
+};
+
 // ── Cross-provider episode mapping (provider switcher) ──
 // Episode slugs are provider-specific, so switching provider means:
 // title + episode number → search on target → best title match → detail →
@@ -52,11 +116,12 @@ const ANIME_PROVIDERS = [
   { id: 'otakudesu', label: 'Otakudesu' },
   { id: 'samehadaku', label: 'Samehadaku' },
   { id: 'stream', label: 'Stream' },
+  { id: 'donghua', label: 'Donghua' },
 ];
 
 const parseEpisodeNumber = (title) => {
   if (typeof title === 'number') return title;
-  // Strict: "Episode 12" / "Ep 12" / "Eps.12". NEVER loose first-digits —
+  // Strict: "Episode 12" / "Ep 12" / "Eps.12". NEVER loose first-digits.
   // anime names like "Lv999", "Kaiju No. 8", "Season 1" would poison it.
   const m = String(title || '').match(/e?p(?:isode)?s?\.?\s*(\d+)/i);
   return m ? parseInt(m[1], 10) : null;
@@ -95,10 +160,15 @@ const Watch = () => {
   const [videoFailed, setVideoFailed] = useState(false);
   const [playerNonce, setPlayerNonce] = useState(0);
   const [activeProvider, setActiveProvider] = useState(null);
+  const [searchParams] = useSearchParams();
+  const providerHint = String(searchParams.get('provider') || '').toLowerCase();
+  const [needsPick, setNeedsPick] = useState(false);
   const [providerError, setProviderError] = useState(null);
   const videoElRef = useRef(null);
   const isDonghuaRef = useRef(false);
   const saveTimerRef = useRef(null);
+  const resolvedRef = useRef(null);
+  const deadHandledRef = useRef(null);
 
   const saveProgress = useCallback(() => {
     if (!episodeId) return;
@@ -121,58 +191,72 @@ const Watch = () => {
   useEffect(() => {
     let cancelled = false;
 
+    // Same-episode ?provider= change refetches with the new hint first; the
+    // URL sync after a successful fetch matches the stored key, so the fetch
+    // never refetches on its own sync.
+    const hintForFetch = providerHint || String(location.state?.provider || '').toLowerCase();
+    const resolved = resolvedRef.current;
+    if (resolved && resolved.episodeId === episodeId && resolved.provider === hintForFetch) return;
+
     setEpisodeData(null);
     setAnimeData(null);
     setVideoUrl('');
     setError(null);
     setProviderError(null);
     setActiveProvider(null);
+    setNeedsPick(false);
     setLoading(true);
     setVideoFailed(false);
     setSwitching(false);
 
     const fetchEpisodeData = async () => {
       try {
-        const stateProvider = location.state?.provider;
-        const allProviders = [
-          { fn: () => animeAPI.getDonghuaEpisode(episodeId), name: 'donghua' },
-          { fn: () => animeAPI.getEpisodeDetail(episodeId), name: 'otakudesu' },
-          { fn: () => animeAPI.getEpisodeDetailSamehadaku(episodeId), name: 'samehadaku' },
-          { fn: () => animeAPI.getEpisodeDetailStream(episodeId), name: 'stream' },
-        ];
-
+        const urlProvider = hintForFetch;
+        const hintProvider = WATCH_PROVIDERS.includes(urlProvider) ? urlProvider : null;
+        const fetchers = {
+          donghua: () => animeAPI.getDonghuaEpisode(episodeId),
+          otakudesu: () => animeAPI.getEpisodeDetail(episodeId),
+          samehadaku: () => animeAPI.getEpisodeDetailSamehadaku(episodeId),
+          stream: () => animeAPI.getEpisodeDetailStream(episodeId),
+        };
+        const baseOrder = ['donghua', 'otakudesu', 'samehadaku', 'stream'];
+        const animeOrder = ['otakudesu', 'samehadaku', 'stream'];
         let providers;
-        if (stateProvider) {
-          const primary = allProviders.find(p => p.name === stateProvider);
-          const rest = allProviders.filter(p => p.name !== stateProvider);
-          providers = primary ? [primary, ...rest] : rest;
+        if (hintProvider === 'donghua') {
+          // Explicit donghua hint: donghua endpoint first, anime as fallback.
+          providers = baseOrder;
+        } else if (hintProvider) {
+          // Anime hint (?provider=otakudesu/...): stay inside anime
+          // providers so a donghua stub can never win an anime episode.
+          providers = [hintProvider, ...animeOrder.filter((p) => p !== hintProvider)];
         } else if (/-subtitle-indonesia$/.test(episodeId || '')) {
-          // Donghua-style slug — donghua endpoint first (default order).
-          providers = allProviders;
+          // Donghua-style slug, donghua endpoint first (default order).
+          providers = baseOrder;
         } else {
-          // Anime-style slug (`-sub-indo`) — skip the donghua stub attempt
-          // and go straight to anime providers; donghua stays as fallback.
-          const donghua = allProviders.find(p => p.name === 'donghua');
-          const rest = allProviders.filter(p => p.name !== 'donghua');
-          providers = [...rest, donghua];
+          // Anime-style slug with no hint: anime providers only, the
+          // donghua endpoint is never probed for anime episodes.
+          providers = animeOrder;
         }
 
         let data = null, usedProvider = null, lastError = null;
-        for (const p of providers) {
+        for (const name of providers) {
           if (cancelled) return;
           try {
-            const result = await p.fn();
-            // Donghua endpoint returns a junk stub (empty servers, tutorial
-            // title) for non-donghua slugs — `[]` is truthy, so validate it
-            // strictly, otherwise every anime episode dies here.
-            if (p.name === 'donghua') {
+            const result = await fetchers[name]();
+            if (name === 'donghua') {
+              // Donghua endpoint returns a junk stub (empty servers, tutorial
+              // title) for non-donghua slugs`[]` is truthy, so validate it
+              // strictly, otherwise every anime episode dies here.
               const dServers = result?.streaming?.servers;
               if (!Array.isArray(dServers) || dServers.length === 0) continue;
               if (isJunkTitle(result?.episode)) continue;
-              data = result; usedProvider = p.name; break;
+              data = result; usedProvider = name; break;
             }
-            if (result?.streaming?.servers || result?.data?.defaultStreamingUrl || result?.data?.servers || result?.data?.server || result?.data?.stream_links?.length) {
-              data = result; usedProvider = p.name; break;
+            // Normalize to one server model, then confirm it is playable
+            // BEFORE committing (verify-before-render).
+            const normalized = normalizeProviderEpisode(name, result?.data || null);
+            if (normalized && (normalized.defaultStreamingUrl || normalized.server.qualities.length > 0)) {
+              data = normalized; usedProvider = name; break;
             }
           } catch (e) { lastError = e; }
         }
@@ -184,24 +268,29 @@ const Watch = () => {
           // (Junk/empty donghua stubs are already rejected in the provider
           // loop above so other providers still get a chance.)
           const dServers = Array.isArray(data.streaming.servers) ? data.streaming.servers : [];
-          // Prefer a server whose host allows framing on our domain.
-          const dPlayable = dServers.filter((s) => s.url && !isBlockedEmbedUrl(s.url));
-          const dPick = dPlayable[0] || dServers[0] || null;
-          const dDefaultUrl = dPick?.url || data.streaming.main_url?.url || '';
-          if (!dDefaultUrl) {
+          const dMainUrl = data.streaming.main_url?.url || '';
+          const dList = dServers
+            .map((s) => ({ title: s.name || 'Server', url: s.url || null, provider: 'donghua' }))
+            .filter((s) => s.url);
+          if (dList.length === 0) {
             throw new Error('Server streaming tidak tersedia untuk episode ini. Coba episode lain.');
           }
+          // Embed utama terblokir (odstream/ondesuhd/updesu): mainkan lewat
+          // proksi halaman same-origin agar tetap di dalam player.
+          const dBlockedMain = dMainUrl && isBlockedEmbedUrl(dMainUrl);
+          const dPlayUrl = dBlockedMain ? toProxiedDesustreamUrl(dMainUrl) : dMainUrl || '';
+          const dNeedsPick = !dPlayUrl;
           const dd = {
             episode: data.episode,
-            defaultStreamingUrl: dDefaultUrl,
-            server: { qualities: [{ title: 'Streaming', serverList: dServers.map(s => ({ title: s.name, url: s.url })) }] },
+            defaultStreamingUrl: dPlayUrl,
+            server: { qualities: [{ title: 'Streaming', serverList: dList }] },
             navigation: data.navigation, donghua_details: data.donghua_details,
           };
           setEpisodeData(dd);
-          setVideoUrl(dd.defaultStreamingUrl);
+          setVideoUrl(dPlayUrl);
+          setNeedsPick(dNeedsPick);
           setSelectedQuality('Streaming');
-          if (dPick) setSelectedServer({ title: dPick.name, url: dPick.url });
-          else if (dd.server.qualities[0]?.serverList?.[0]) setSelectedServer(dd.server.qualities[0].serverList[0]);
+          setSelectedServer(dList[0]);
           if (data.donghua_details) {
             const entry = { animeId: data.donghua_details.slug, episodeId, animeTitle: data.donghua_details.title, episodeTitle: data.episode, poster: data.donghua_details.poster, provider: 'donghua' };
             // Never persist scraped non-episode posts (shortlink tutorials, etc.)
@@ -209,66 +298,61 @@ const Watch = () => {
             isDonghuaRef.current = true;
           }
           setActiveProvider('donghua');
+          resolvedRef.current = { episodeId, provider: 'donghua' };
+          if (searchParams.get('provider') !== 'donghua') {
+            navigate(`/watch/${episodeId}?provider=donghua`, { replace: true, state: { provider: 'donghua' } });
+          }
           setLoading(false); return;
         }
 
         if (cancelled) return;
 
-        const raw = data?.data || null;
-        let normalized = raw;
-        if (raw && !raw.server && Array.isArray(raw.servers)) {
-          const qm = new Map();
-          raw.servers.forEach(s => {
-            const q = s.quality || s.resolution || 'Default';
-            if (!qm.has(q)) qm.set(q, []);
-            qm.get(q).push({ ...s, title: s.name || s.server || s.title || 'Server' });
-          });
-          normalized = { ...raw, defaultStreamingUrl: raw.defaultStreamingUrl || raw.servers[0]?.url, server: { qualities: Array.from(qm.entries()).map(([q, sl]) => ({ title: q, serverList: sl })) } };
-        }
-        // Stream provider shape: stream_links [{server, url}] + next/prev slugs.
-        if (raw && !normalized.server && Array.isArray(raw.stream_links) && raw.stream_links.length > 0) {
-          const list = raw.stream_links
-            .map((l) => ({ title: l.server || 'Server', url: l.url }))
-            .filter((s) => s.url);
-          normalized = {
-            ...raw,
-            animeId: raw.animeId || (episodeId || '').replace(/-episode-\d+.*$/, ''),
-            defaultStreamingUrl: list[0]?.url,
-            server: { qualities: [{ title: 'Streaming', serverList: list }] },
-            navigation: {
-              previous_episode: raw.prev_slug ? { slug: raw.prev_slug } : null,
-              next_episode: raw.next_slug ? { slug: raw.next_slug } : null,
-            },
-          };
-        }
-
+        const normalized = data;
         setEpisodeData(normalized);
-        if (usedProvider && usedProvider !== 'donghua') setActiveProvider(usedProvider);
-        const quals = normalized?.server?.qualities?.filter(q => q.serverList?.length > 0) || [];
-        // Smart initial server: skip empty qualities (e.g. 360p with no
-        // servers), resolve candidate URLs in parallel, and prefer a host
-        // that allows framing on our domain over the blocked default.
-        setSwitching(true);
-        setSwitchLabel('Mencari server...');
-        let mounted = false;
-        if (quals.length > 0) {
-          const pick = await pickPlayableServer(quals[0].serverList);
-          if (cancelled) return;
-          if (pick) {
-            setSelectedQuality(quals[0].title);
-            setSelectedServer({ ...pick.server, url: pick.url });
-            setVideoUrl(pick.url);
-            mounted = true;
+        setActiveProvider(usedProvider);
+        // Keep the provider in the URL so refresh / deep-link replays from
+        // the same provider endpoint instead of re-probing.
+        if (searchParams.get('provider') !== usedProvider) {
+          navigate(`/watch/${episodeId}?provider=${usedProvider}`, { replace: true, state: { provider: usedProvider } });
+        }
+        const qualities = normalized?.server?.qualities || [];
+        const defaultUrl = normalized?.defaultStreamingUrl || '';
+        if (defaultUrl && !isBlockedEmbedUrl(defaultUrl)) {
+          // Default server is playable, play it directly. No /server
+          // resolving needed, so playback starts immediately.
+          const flat = qualities.flatMap((q) => q.serverList || []);
+          const match = flat.find((s) => s.url === defaultUrl) || null;
+          const matchQuality = match ? qualities.find((q) => (q.serverList || []).includes(match)) : null;
+          setSelectedQuality(matchQuality?.title || qualities[0]?.title || 'Streaming');
+          setSelectedServer(match);
+          setVideoUrl(defaultUrl);
+          setNeedsPick(false);
+        } else if (defaultUrl && isBlockedEmbedUrl(defaultUrl)) {
+          // Embed default terblokir (odstream/ondesuhd/updesu): langsung mainkan
+          // lewat proksi halaman same-origin di dalam player.
+          if (qualities.length === 0) {
+            throw new Error('Server streaming tidak tersedia untuk episode ini. Coba episode lain.');
           }
-        }
-        if (!mounted && normalized?.defaultStreamingUrl) {
-          setSelectedQuality(quals[0]?.title || selectedQuality);
-          if (quals[0]?.serverList?.[0]) setSelectedServer(quals[0].serverList[0]);
-          setVideoUrl(normalized.defaultStreamingUrl);
-        }
-        setSwitching(false);
-        if (!mounted && !normalized?.defaultStreamingUrl) {
-          throw new Error('Server streaming tidak tersedia untuk episode ini. Coba episode lain.');
+          if (cancelled) return;
+          const proxyUrl = toProxiedDesustreamUrl(defaultUrl);
+          const flat = qualities.flatMap((q) => q.serverList || []);
+          setSelectedQuality(flat.length ? qualities[0]?.title || 'Streaming' : 'Streaming');
+          setSelectedServer({ title: 'Otomatis', url: proxyUrl, proxied: true, provider: usedProvider });
+          setVideoUrl(proxyUrl);
+          setPlayerNonce((n) => n + 1);
+          setNeedsPick(false);
+        } else {
+          // Default server is blocked or blank (e.g. desustream), do NOT
+          // silently auto-play another server. Preselect the first entry and
+          // let the user pick from the server list below.
+          if (qualities.length === 0) {
+            throw new Error('Server streaming tidak tersedia untuk episode ini. Coba episode lain.');
+          }
+          const first = qualities[0];
+          setSelectedQuality(first?.title || 'Streaming');
+          setSelectedServer(first?.serverList?.[0] || null);
+          setVideoUrl('');
+          setNeedsPick(true);
         }
 
         if (cancelled) return;
@@ -277,7 +361,12 @@ const Watch = () => {
         let detailForHistory = null;
         if (normalized?.animeId) {
           try {
-            const animeRes = await animeAPI.getAnimeDetail(normalized.animeId);
+            const detailFetcher = usedProvider === 'samehadaku'
+              ? animeAPI.getAnimeDetailSamehadaku
+              : usedProvider === 'stream'
+                ? animeAPI.getAnimeDetailStream
+                : animeAPI.getAnimeDetail;
+            const animeRes = await detailFetcher(normalized.animeId);
             if (cancelled) return;
             setAnimeData(animeRes?.data || null);
             detailForHistory = animeRes?.data || null;
@@ -287,6 +376,7 @@ const Watch = () => {
         }
         isDonghuaRef.current = false;
         setActiveProvider(usedProvider || 'otakudesu');
+        resolvedRef.current = { episodeId, provider: usedProvider || 'otakudesu' };
         const animeEntry = {
           animeId: detailForHistory?.animeId || normalized?.animeId || episodeId,
           episodeId,
@@ -304,10 +394,10 @@ const Watch = () => {
     };
     fetchEpisodeData();
     return () => { cancelled = true; };
-    // Reload only when the episode changes; nav-state provider is read at
-    // mount time intentionally so back/forward navigation doesn't refetch.
+    // Refetch when the episode changes or the same episode's ?provider= hint
+    // changes; the URL sync above matches the stored key so it never loops.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [episodeId]);
+  }, [episodeId, providerHint]);
 
   const retryCountRef = useRef(0);
 
@@ -441,80 +531,74 @@ const Watch = () => {
     return () => clearTimeout(timer);
   }, [videoUrl, switching]);
 
-  // Resolve a server entry to a playable URL (episode payloads only carry
-  // serverId/href; the real URL comes from /server/:id).
-  const resolveServerUrl = async (server) => {
-    if (server?.url) return server.url;
-    if (server?.href) {
-      const sid = server.serverId || server.href.split('/').pop();
-      try {
-        const d = await animeAPI.getStreamingServer(sid);
-        return d?.data?.url || null;
-      } catch {
-        return null;
+  // Server entries resolve through their own provider endpoint via
+  // animeAPI.resolveServerUrl (never cross-call), see handleServerSelect.
+
+  // Klik server manual: resolve HANYA server yang diklik lewat endpoint
+  // provider-nya sendiri. Embed desustream yang terblokir (odstream/ondesuhd/
+  // updesu) langsung main lewat proksi halaman /api/desustream-page di dalam
+  // player, sama seperti server lain. Tidak perlu tab baru.
+  // Server yang gagal resolve TIDAK berhenti di pesan error: otomatis coba
+  // server berikutnya di kualitas yang sama (rantai fallback, tanpa klik).
+  const tryResolveChain = useCallback((servers, idx, depth = 0) => {
+    if (!servers || idx < 0 || idx >= servers.length || depth > servers.length) {
+      setProviderError('Semua server di kualitas ini gagal dimuat. Coba kualitas lain.');
+      setSwitching(false);
+      return;
+    }
+    const server = servers[idx];
+    setSelectedServer(server);
+    setSwitchLabel(server.title || 'Server');
+    animeAPI.resolveServerUrl(server.provider || activeProvider, server).then((url) => {
+      if (url && !isBlockedEmbedUrl(url)) {
+        setSelectedServer({ ...server, url });
+        setVideoUrl(url);
+        // Force iframe remount even when the URL is unchanged, so every
+        // click visibly reloads the player instead of looking dead.
+        setPlayerNonce((n) => n + 1);
+        setNeedsPick(false);
+        setSwitching(false);
+      } else if (url) {
+        // Embed terblokir (odstream/ondesuhd/updesu): mainkan lewat proksi
+        // halaman same-origin di dalam player.
+        const proxyUrl = toProxiedDesustreamUrl(url);
+        setSelectedServer({ ...server, url: proxyUrl, proxied: true });
+        setVideoUrl(proxyUrl);
+        setPlayerNonce((n) => n + 1);
+        setNeedsPick(false);
+        setProviderError(null);
+        setSwitchLabel('');
+        setSwitching(false);
+      } else {
+        // Resolve kosong (serverId basi/mati): lanjut ke server berikutnya.
+        devWarn(`[Watch] Server "${server.title}" kosong, coba berikutnya.`);
+        tryResolveChain(servers, idx + 1, depth + 1);
       }
-    }
-    return null;
-  };
+    }).catch(() => {
+      devWarn(`[Watch] Server "${server.title}" error, coba berikutnya.`);
+      tryResolveChain(servers, idx + 1, depth + 1);
+    });
+  }, [activeProvider]);
 
-  // Try servers in order; the first URL whose host allows framing on our
-  // domain wins. Falls back to the first resolvable URL when all are blocked.
-  // Host preference: mega.nz embeds are currently the most reliable player;
-  // vidhide (odvidhide) has been observed with 20s+ TTFB and dead play
-  // buttons, so it stays as fallback, not first pick.
-  const PREFERRED_EMBED_HOSTS = ['mega.nz'];
-  const hostScore = (url) => {
-    try {
-      const host = new URL(url).hostname.toLowerCase();
-      if (PREFERRED_EMBED_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))) return 0;
-      return 1;
-    } catch {
-      return 2;
-    }
-  };
-  const pickPlayableServer = async (servers, { honorFirst = false } = {}) => {
-    const resolved = await Promise.all(
-      (servers || []).map(async (s) => ({ server: s, url: await resolveServerUrl(s) }))
-    );
-    const usable = resolved.filter((r) => r.url);
-    // Explicit user click: honor it when the URL is usable and frameable.
-    if (honorFirst && usable[0] && !isBlockedEmbedUrl(usable[0].url)) return usable[0];
-    const frameable = usable.filter((r) => !isBlockedEmbedUrl(r.url));
-    frameable.sort((a, b) => hostScore(a.url) - hostScore(b.url));
-    return frameable[0] || usable[0] || null;
-  };
-
-  const handleServerSelect = (server, siblings = []) => {
+  const handleServerSelect = (server, qualityHint) => {
+    if (!server || switching) return;
     saveProgress();
     setSwitching(true);
     setSwitchLabel(server.title || 'Server');
     setVideoFailed(false);
+    setProviderError(null);
     setSelectedServer(server);
-    const queue = siblings.length > 0 ? siblings : [server];
-    const ordered = [server, ...queue.filter((s) => s !== server)];
-    pickPlayableServer(ordered, { honorFirst: true }).then((pick) => {
-      if (pick) {
-        setSelectedServer({ ...pick.server, url: pick.url });
-        setVideoUrl(pick.url);
-        // Force iframe remount even when the URL is unchanged, so every
-        // click visibly reloads the player instead of looking dead.
-        setPlayerNonce((n) => n + 1);
-      } else if (episodeData?.defaultStreamingUrl) {
-        setVideoUrl(episodeData.defaultStreamingUrl);
-        setPlayerNonce((n) => n + 1);
-      }
-      setSwitching(false);
-    }).catch(() => {
-      if (episodeData?.defaultStreamingUrl) setVideoUrl(episodeData.defaultStreamingUrl);
-      setSwitching(false);
-    });
+    const servers = episodeData?.server?.qualities?.find(q => q.title === (qualityHint || selectedQuality))?.serverList || [server];
+    const key = (s) => s?.serverId || s?.href || s?.url || s?.title;
+    const idx = Math.max(0, servers.findIndex((s) => key(s) === key(server)));
+    tryResolveChain(servers, idx);
   };
 
   const handleQualityChange = (quality) => {
     setSelectedQuality(quality);
     const servers = episodeData?.server?.qualities?.find(q => q.title === quality)?.serverList;
     if (servers?.length > 0) {
-      handleServerSelect(servers[0], servers);
+      handleServerSelect(servers[0], quality);
     }
   };
 
@@ -543,7 +627,9 @@ const Watch = () => {
           if (Array.isArray(res)) return res;
           return Array.isArray(res?.data) ? res.data : [];
         }
-        const d = res?.data || res;
+        // Donghua search returns { data: [...] } (bare array, no animeList).
+        const d = res?.data ?? res;
+        if (Array.isArray(d)) return d;
         return d?.animeList || [];
       };
       const itemId = (it) => it?.slug || it?.animeId || null;
@@ -565,15 +651,18 @@ const Watch = () => {
       const detailByProvider =
         target === 'samehadaku' ? animeAPI.getAnimeDetailSamehadaku
         : target === 'stream' ? animeAPI.getAnimeDetailStream
+        : target === 'donghua' ? animeAPI.getDonghuaDetail
         : animeAPI.getAnimeDetail;
       const detailRes = await detailByProvider(itemId(ranked[0].it));
       const d = detailRes?.data || {};
-      const epList = target === 'stream' ? d.episodes || [] : d.episodeList || d.episodes || [];
+      // Donghua detail nests episodes under episodes_list (newest-first)
+      // with the title under `episode`; Stream uses `episodes` + eps_slug.
+      const epList = target === 'stream' ? d.episodes || [] : target === 'donghua' ? d.episodes_list || d.episodes || [] : d.episodeList || d.episodes || [];
       const numOf = (ep) => {
         if (typeof ep?.eps === 'number') return ep.eps;
         const n = parseInt(ep?.eps ?? ep?.episodeNumber ?? ep?.number ?? '', 10);
         if (!Number.isNaN(n)) return n;
-        const t = ep?.title ?? ep?.eps_title ?? '';
+        const t = ep?.title ?? ep?.eps_title ?? ep?.episode ?? '';
         if (typeof t === 'number') return t;
         const s = String(t);
         // Strict episode-pattern first ("Episode 12"); trailing number next
@@ -594,6 +683,7 @@ const Watch = () => {
       const fetchEpisodeByProvider =
         target === 'samehadaku' ? animeAPI.getEpisodeDetailSamehadaku
         : target === 'stream' ? animeAPI.getEpisodeDetailStream
+        : target === 'donghua' ? animeAPI.getDonghuaEpisode
         : animeAPI.getEpisodeDetail;
       let epCheck = null;
       try {
@@ -601,7 +691,7 @@ const Watch = () => {
       } catch {
         epCheck = null;
       }
-      const checkPayload = epCheck?.data || epCheck || {};
+      const checkPayload = target === 'donghua' ? epCheck || {} : epCheck?.data || epCheck || {};
       const hasPlayable = !!(
         checkPayload.defaultStreamingUrl || checkPayload.url ||
         checkPayload.server || checkPayload.servers ||
@@ -616,7 +706,7 @@ const Watch = () => {
       if (checkNum != null && checkNum !== epNum) {
         throw new Error(`Episode tidak cocok di ${label} (dapat episode ${checkNum}).`);
       }
-      navigate(`/watch/${newSlug}`, { state: { provider: target } });
+      navigate(`/watch/${newSlug}?provider=${target}`, { state: { provider: target } });
     } catch (e) {
       setProviderError(e?.message || `Gagal pindah ke ${label}.`);
       setSwitching(false);
@@ -638,6 +728,58 @@ const Watch = () => {
 
   const useVideoJs = videoUrl && isDirectVideoUrl(videoUrl) && !videoFailed;
   const useIframe = videoUrl && (!isDirectVideoUrl(videoUrl) || videoFailed);
+
+  // Server identity helper lives above the early returns: the dead-source
+  // effect below needs it and hooks must never sit after a return.
+  const serverIdentity = (s) => s?.serverId || s?.href || s?.url || null;
+
+  // Dead upstream source (proxy dead page postMessage): auto-advance to the
+  // next server in the current quality without requiring a click. Deduped
+  // per player instance because the dead page signals twice. If a switch is
+  // still in flight, retry shortly instead of dropping the signal — the
+  // dedupe mark is only set once the advance actually starts.
+  // No-ops until episodeData exists.
+  useEffect(() => {
+    const qualities = episodeData?.server?.qualities;
+    if (!qualities) return undefined;
+    const key = `${videoUrl}::${playerNonce}`;
+    const servers = qualities.find(q => q.title === selectedQuality)?.serverList || [];
+    const identity = (s) => serverIdentity(s) || s?.title;
+    const curKey = identity(selectedServer);
+    let attempts = 0;
+    let timer = null;
+    const advance = () => {
+      if (deadHandledRef.current === key) return;
+      if (switching) {
+        if (attempts < 8) {
+          attempts++;
+          timer = setTimeout(advance, 700);
+        }
+        return;
+      }
+      deadHandledRef.current = key;
+      devWarn('[Watch] Dead upstream source, auto-advancing server.');
+      if (servers.length < 2) {
+        setProviderError('Sumber video ini mati. Coba kualitas lain.');
+        return;
+      }
+      const idx = servers.findIndex((s) => identity(s) === curKey);
+      const next = servers[idx + 1] || servers[(idx + 1) % servers.length];
+      if (next && identity(next) !== curKey) handleServerSelect(next, selectedQuality);
+      else setProviderError('Sumber video ini mati. Coba kualitas lain.');
+    };
+    const onMsg = (e) => {
+      if (!e || e.data?.type !== 'funknime:dead-source') return;
+      if (e.origin !== window.location.origin) return;
+      attempts = 0;
+      advance();
+    };
+    window.addEventListener('message', onMsg);
+    return () => {
+      window.removeEventListener('message', onMsg);
+      if (timer) clearTimeout(timer);
+    };
+  });
 
   if (loading) return <div className="loading-container main-container"><div className="spinner" /><p>Memuat video...</p></div>;
 
@@ -668,20 +810,27 @@ const Watch = () => {
   // never land on a quality tab that has nothing clickable.
   const visibleQualities = (episodeData?.server?.qualities || []).filter(q => q.serverList?.length > 0);
 
-  // Slow-embed escape hatch: jump to the next server in the current quality.
+  // Same-episode navigation keeps the provider in the URL so the next
+  // episode replays from the same provider endpoint after refresh.
+  const watchNavTo = (slug) => activeProvider
+    ? { pathname: `/watch/${slug}`, search: `?provider=${activeProvider}` }
+    : `/watch/${slug}`;
+
+  // Slow-embed escape hatch: the user picks the next server in the current
+  // quality (explicit pick, never silent auto-play).
   const handleTryNextServer = () => {
     if (currentServers.length < 2) return;
-    const key = (s) => s?.serverId || s?.title;
+    const key = (s) => serverIdentity(s) || s?.title;
     const idx = currentServers.findIndex((s) => key(s) === key(selectedServer));
     const next = currentServers[(idx + 1) % currentServers.length];
-    handleServerSelect(next, currentServers);
+    handleServerSelect(next);
   };
 
   return (
     <div className="watch-page main-container">
       <div style={{ marginBottom: 'var(--space-3)' }}>
         {hasBack ? (
-          <Link to={`/anime/${backId}`} className="back-link">
+          <Link to={activeProvider && activeProvider !== 'donghua' ? `/anime/${activeProvider}/${backId}` : `/anime/${backId}`} className="back-link">
             <Icon name="arrow-left" size={16} /> {(animeData?.title || 'Anime').substring(0, 40)}
           </Link>
         ) : (
@@ -729,15 +878,21 @@ const Watch = () => {
               <a href={videoUrl} target="_blank" rel="noopener noreferrer" className="btn btn-primary">Buka Video <Icon name="external-link" size={14} /></a>
             </div>
           )
+        ) : needsPick ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)', alignItems: 'center', justifyContent: 'center', height: '100%', padding: 'var(--space-4)', textAlign: 'center' }}>
+            <p style={{ color: 'var(--text-secondary)', margin: 0 }}>Server utama tidak bisa diputar di sini. Pilih salah satu server di bawah untuk mulai menonton.</p>
+          </div>
         ) : (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}><div className="spinner" /></div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}><div className="spinner" aria-label="Memuat" /></div>
         )}
       </div>
 
       <div className="server-selector">
         {episodeData && !episodeData.donghua_details && (
           <div className="provider-tabs" role="group" aria-label="Pilih sumber provider">
-            {ANIME_PROVIDERS.map((p) => (
+            {/* Anime episodes offer anime sources only; donghua is a
+                separate catalog and never a source for anime episodes. */}
+            {ANIME_PROVIDERS.filter((p) => p.id !== 'donghua').map((p) => (
               <button
                 key={p.id}
                 type="button"
@@ -760,8 +915,8 @@ const Watch = () => {
           </div>
         )}
         <div className="server-list">
-          {currentServers.map(s => (
-            <button key={s.serverId || s.title} type="button" className={`server-btn ${selectedServer?.title === s.title ? 'active' : ''}`} onClick={() => handleServerSelect(s, currentServers)}>{s.title}</button>
+          {currentServers.map((s, idx) => (
+            <button key={serverIdentity(s) || idx} type="button" className={`server-btn ${selectedServer && serverIdentity(selectedServer) === serverIdentity(s) ? 'active' : ''}`} onClick={() => handleServerSelect(s)}>{s.title}</button>
           ))}
         </div>
         <p className="error-hint" style={{ marginTop: 'var(--space-2)' }}>Jika video tidak muncul, coba server atau kualitas lain.</p>
@@ -769,12 +924,12 @@ const Watch = () => {
 
       <div className="episode-navigation">
         {(episodeData?.navigation?.previous_episode || (episodeData?.hasPrevEpisode && !episodeData?.navigation)) && (
-          <Link to={`/watch/${episodeData?.navigation?.previous_episode?.slug || episodeData?.prevEpisode?.episodeId || episodeId}`} className="btn btn-secondary" style={{ flex: 1, textAlign: 'center' }}>
+          <Link to={watchNavTo(episodeData?.navigation?.previous_episode?.slug || episodeData?.prevEpisode?.episodeId || episodeId)} className="btn btn-secondary" style={{ flex: 1, textAlign: 'center' }}>
             <Icon name="arrow-left" size={16} /> Eps Sebelumnya
           </Link>
         )}
         {(episodeData?.navigation?.next_episode || (episodeData?.hasNextEpisode && !episodeData?.navigation)) && (
-          <Link to={`/watch/${episodeData?.navigation?.next_episode?.slug || episodeData?.nextEpisode?.episodeId || episodeId}`} className="btn btn-primary" style={{ flex: 1, textAlign: 'center' }}>
+          <Link to={watchNavTo(episodeData?.navigation?.next_episode?.slug || episodeData?.nextEpisode?.episodeId || episodeId)} className="btn btn-primary" style={{ flex: 1, textAlign: 'center' }}>
             Eps Berikutnya <Icon name="arrow-right" size={16} />
           </Link>
         )}

@@ -38,8 +38,12 @@ const ALLOWED_HOSTS = new Set([
   'himmga.lat',
   'gaimgame.pics',
   // Komikstation — chapter images hosted on klikcdn, covers on komikstation.org
+  // (kept for history posters from the previous provider)
   'img.klikcdn.com',
   'komikstation.org',
+  // Westmanga — covers + chapter images on storage.westmanga.blog
+  'storage.westmanga.blog',
+  'westmanga.blog',
 ]);
 
 // Max response size to stream (10 MB safety cap)

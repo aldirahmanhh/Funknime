@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { animeAPI, APIError } from '../services/api';
+import { isBookmarked, toggleBookmark } from '../utils/bookmarks';
 import Icon from './Icon';
 import './AnimeDetail.css';
 
@@ -14,6 +15,7 @@ const AnimeDetail = () => {
   const [batchUrl, setBatchUrl] = useState(null);
   const [batchLoading, setBatchLoading] = useState(false);
   const [providerUsed, setProviderUsed] = useState(null);
+  const [saved, setSaved] = useState(false);
 
   useEffect(() => {
     const fetchAnimeData = async () => {
@@ -34,6 +36,15 @@ const AnimeDetail = () => {
       };
 
       let found = false;
+      let fatal = null;
+      let lastRequestError = null;
+      // Request-level failures (404/429/5xx/network) fall through to the next
+      // provider; only programmer errors stop the fallback.
+      const isRequestError = (err) => {
+        if (err instanceof APIError) return true;
+        const msg = String(err?.message || '');
+        return /gagal terhubung|sibuk|rate limit|server error|network|fetch|timeout|429|5\d{2}/i.test(msg);
+      };
       try {
         for (const prov of orderedProviders) {
           try {
@@ -46,19 +57,41 @@ const AnimeDetail = () => {
               break;
             }
           } catch (err) {
-            if (err instanceof APIError && err.statusCode === 404) continue;
-            setError(err?.message ?? String(err));
+            if (err?.name === 'AbortError') { lastRequestError = err; break; }
+            if (isRequestError(err)) { lastRequestError = err; continue; }
+            fatal = err?.message ?? String(err);
             break;
           }
         }
-        if (!found && !error) { setAnime(null); setError(null); }
+        if (!found) {
+          if (fatal) { setAnime(null); setError(fatal); }
+          else if (lastRequestError && !(lastRequestError instanceof APIError && lastRequestError.statusCode === 404)) {
+            setAnime(null);
+            setError(lastRequestError?.message ?? String(lastRequestError));
+          } else { setAnime(null); setError(null); }
+        }
       } finally { setLoading(false); }
     };
     fetchAnimeData();
-    // Intentionally fetch on slug change only; `error` is read via closure to
-    // avoid refetch loops when a provider attempt fails (see loop above).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Fetch on slug/provider change only; the fallback outcome uses locals
+    // (not `error` state) so a failed provider attempt never refetch-loops.
   }, [animeId, providerParam]);
+
+  // Sync bookmark state when slug/provider resolves
+  useEffect(() => {
+    setSaved(animeId ? isBookmarked('anime', `${providerUsed || providerParam || 'otakudesu'}:${animeId}`) : false);
+  }, [animeId, providerParam, providerUsed]);
+
+  const handleBookmark = () => {
+    const provider = (providerUsed || providerParam || 'otakudesu').toLowerCase();
+    const id = `${provider}:${animeId}`;
+    setSaved(toggleBookmark('anime', {
+      id,
+      title: anime?.title ?? String(animeId),
+      poster: anime?.poster ?? anime?.poster_url ?? '',
+      url: provider === 'otakudesu' ? `/anime/${animeId}` : `/anime/${provider}/${animeId}`,
+    }));
+  };
 
   useEffect(() => {
     if ((providerUsed || (providerParam || 'otakudesu').toLowerCase()) !== 'otakudesu') return;
@@ -133,6 +166,9 @@ const AnimeDetail = () => {
 
   const episodeList = anime.episodeList ?? [];
   const totalEpisodes = anime.episodes ?? anime.episodeCount ?? episodeList.length;
+  const watchTo = (epId) => providerUsed
+    ? { pathname: `/watch/${epId}`, search: `?provider=${providerUsed}` }
+    : `/watch/${epId}`;
   const getEpisodeNum = (ep) => {
     const num = ep.eps ?? ep.episodeNumber ?? ep.number ?? ep.title;
     const parsed = parseInt(num, 10);
@@ -181,7 +217,7 @@ const AnimeDetail = () => {
 
           <div className="anime-actions">
             {firstEpisode?.episodeId && (
-              <Link to={`/watch/${firstEpisode.episodeId}`} className="btn btn-primary">
+              <Link to={watchTo(firstEpisode.episodeId)} className="btn btn-primary">
                 <Icon name="play" size={16} /> Putar Episode 1
               </Link>
             )}
@@ -194,6 +230,14 @@ const AnimeDetail = () => {
                 <span className="btn btn-secondary" style={{ opacity: 0.6 }}><Icon name="download" size={16} /> Memuat batch...</span>
               )
             )}
+            <button
+              type="button"
+              className={`btn ${saved ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={handleBookmark}
+              aria-pressed={saved}
+            >
+              <Icon name={saved ? 'bookmark-filled' : 'bookmark'} size={16} /> {saved ? 'Tersimpan' : 'Bookmark'}
+            </button>
           </div>
         </div>
       </div>
@@ -218,9 +262,8 @@ const AnimeDetail = () => {
             {sortedEpisodeList.map((episode, idx) => (
               <Link
                 key={episode.episodeId ?? idx}
-                to={`/watch/${episode.episodeId}`}
+                to={watchTo(episode.episodeId)}
                 className="episode-item"
-                state={{ provider: providerUsed }}
               >
                 <span className="episode-title">
                   Episode {episode.eps ?? episode.episodeNumber ?? episode.title ?? idx + 1}

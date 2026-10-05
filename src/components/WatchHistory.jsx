@@ -62,7 +62,7 @@ const WatchHistory = () => {
         {items.map((item, idx) => (
           <Link
             key={`${item.animeId}-${item.episodeId}-${idx}`}
-            to={`/watch/${item.episodeId}`}
+            to={{ pathname: `/watch/${item.episodeId}`, search: item.provider ? `?provider=${item.provider}` : '' }}
             state={{ provider: item.provider, backAnimeId: item.animeId }}
             className="anime-card card"
           >
@@ -108,7 +108,7 @@ const WatchHistory = () => {
         {items.map((item, idx) => (
           <Link
             key={`${item.animeId}-${item.episodeId}-${idx}`}
-            to={`/watch/${item.episodeId}`}
+            to={`/watch/${item.episodeId}?provider=donghua`}
             state={{ provider: 'donghua', backAnimeId: item.animeId }}
             className="anime-card card"
           >

@@ -3,6 +3,7 @@ import { useSearchParams, Link } from 'react-router-dom';
 import { animeAPI, comicAPI } from '../services/api';
 import AnimeCard from './AnimeCard';
 import Icon from './Icon';
+import ComicTypeBadge from './ComicTypeBadge';
 
 const isDev = typeof import.meta !== 'undefined' && import.meta.env?.DEV;
 const proxyImage = (url) => {
@@ -21,12 +22,12 @@ const placeholderImg = (text) =>
   )}`;
 
 const SearchKomikCard = ({ comic }) => {
-  const { slug, title, poster, chapter, type, rating } = comic;
+  const { slug, title, poster, chapter, type, country, rating } = comic;
   const posterUrl = poster ? proxyImage(poster) : placeholderImg(title);
   return (
     <Link to={`/komik/${slug}`} className="anime-card card" title={title}>
       <div className="card-image-wrapper">
-        {type && <span className="anime-card-badge anime-card-badge--ongoing">{type}</span>}
+        <ComicTypeBadge type={type} country={country} />
         <img src={posterUrl} alt={title} className="poster" loading="lazy" decoding="async" width={200} height={280} referrerPolicy="no-referrer"
           onError={(e) => { const f = placeholderImg(title); if (e.target.src !== f) e.target.src = f; }} />
         <div className="card-overlay"><span className="play-icon" aria-hidden="true"><Icon name="book" size={20} /></span></div>

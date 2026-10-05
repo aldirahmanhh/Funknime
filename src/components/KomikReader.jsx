@@ -242,8 +242,7 @@ const KomikReader = () => {
     );
   }
 
-  const chapMatch = (chapterSlug || '').match(/-chapter-(\d+(?:[.-]\d+)?)$/i);
-  const chapNum = chapMatch ? chapMatch[1] : '?';
+  const chapNum = parseChapterNum(chapterSlug) || '?';
 
   return (
     <div className="kr">

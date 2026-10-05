@@ -553,6 +553,7 @@ h1, h2, h3, h4, h5, h6 {
   background: rgba(18, 18, 26, 0.78);
   color: var(--text-secondary);
 }
+.comic-flag { display: inline-flex; align-items: center; gap: 5px; }
 
 .provider-badge {
   position: absolute;

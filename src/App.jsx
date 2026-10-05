@@ -28,6 +28,7 @@ const Genres = lazy(() => import('./components/Genres'))
 const AZList = lazy(() => import('./components/AZList'))
 const Schedule = lazy(() => import('./components/Schedule'))
 const WatchHistory = lazy(() => import('./components/WatchHistory'))
+const Bookmark = lazy(() => import('./components/Bookmark'))
 const Komik = lazy(() => import('./components/Komik'))
 const KomikDetail = lazy(() => import('./components/KomikDetail'))
 const KomikReader = lazy(() => import('./components/KomikReader'))
@@ -71,6 +72,7 @@ function App() {
                 <Route path="/az-list" element={<AZList />} />
                 <Route path="/schedule" element={<Schedule />} />
                 <Route path="/history" element={<WatchHistory />} />
+                <Route path="/bookmark" element={<Bookmark />} />
                 <Route path="/search" element={<UnifiedSearch />} />
                 <Route path="/anime/:animeId" element={<AnimeDetail />} />
                 <Route path="/anime/:provider/:animeId" element={<AnimeDetail />} />
