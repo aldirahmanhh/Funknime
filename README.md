@@ -51,15 +51,22 @@ Build production:
 npm run build
 ```
 
+Cek sebelum push:
+```bash
+npm run lint
+npm test
+npm run check:api   # endpoint provider mana yang masih hidup
+```
+
 ## Struktur
 
 ```
 src/
 ├── components/    # semua halaman & komponen
 ├── contexts/      # theme context
-├── hooks/         # useDebounce, useInfiniteScroll
-├── services/      # api.js (fetch + cache + rate limit)
-├── utils/         # watch history (localStorage)
+├── hooks/         # pagination, fallback gambar, meta halaman
+├── services/      # http.js (fetch + cache + rate limit), api.js (endpoint)
+├── utils/         # riwayat, bookmark, SEO, merge provider
 ├── main.jsx       # entry point
 ```
 
@@ -68,7 +75,7 @@ src/
 - Search gabungan (Anime + Donghua + Komik)
 - Streaming anime multi-server dengan quality selector
 - Donghua (ongoing, completed, genre, A-Z)
-- Komik — BacaKomik provider (12 endpoint)
+- Komik — BacaKomik provider
   - Terbaru, Populer, Top Peringkat, Rekomendasi
   - Browse by Genre, Type (Manga/Manhwa/Manhua)
   - Komik Berwarna, Chapter Reader (scroll & paginated)
@@ -76,8 +83,10 @@ src/
 - Browse genre dari 2 provider
 - Daftar A-Z (anime & donghua)
 - Watch history + resume dari menit terakhir
+- Episode berikutnya otomatis
+- Komik lanjut dari halaman terakhir
+- Download batch (Otakudesu)
 - Trakteer donasi + leaderboard top donatur
-- Anti-ads bawaan buat iframe streaming
 - Responsive (mobile, tablet, desktop)
 - Dark cinema-lounge UI (satu tema gelap signature, aksen ungu fungsional)
 

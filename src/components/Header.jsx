@@ -67,7 +67,7 @@ const Header = () => {
         <nav className="nav-container" aria-label="Navigasi utama">
           <div className="nav-brand">
             <Link to="/" className="nav-logo" onClick={closeMobileMenu}>
-              <img src="/logo.png" alt="MrFunk" className="logo-image" width="36" height="36" />
+              <img src="/logo-96.webp" alt="MrFunk" className="logo-image" width="36" height="36" />
               <span className="logo-text">MrFunk</span>
             </Link>
           </div>

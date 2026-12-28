@@ -1,9 +1,25 @@
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { animeAPI, APIError } from '../services/api';
+import { usePageMeta } from '../hooks/usePageMeta';
+import { episodeNumberOf } from '../utils/episode';
 import { isBookmarked, toggleBookmark } from '../utils/bookmarks';
+import { showPlaceholder } from '../utils/imageOptim';
 import Icon from './Icon';
 import './AnimeDetail.css';
+
+const PROVIDER_LABEL = { otakudesu: 'Otakudesu', samehadaku: 'Samehadaku', stream: 'Stream' };
+const DETAIL_FETCHER = {
+  otakudesu: animeAPI.getAnimeDetail,
+  samehadaku: animeAPI.getAnimeDetailSamehadaku,
+  stream: animeAPI.getAnimeDetailStream,
+};
+
+// Batch payload: downloadUrl.formats[].qualities[].urls[]
+const batchQualities = (data) => (data?.downloadUrl?.formats ?? [])
+  .flatMap((format) => format.qualities ?? [])
+  .map((q) => ({ title: q.title, size: q.size, urls: (q.urls ?? []).filter((u) => /^https?:\/\//.test(u.url)) }))
+  .filter((q) => q.urls.length > 0);
 
 const PROVIDER_ORDER = ['otakudesu', 'samehadaku', 'stream'];
 
@@ -12,69 +28,49 @@ const AnimeDetail = () => {
   const [anime, setAnime] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [batchUrl, setBatchUrl] = useState(null);
-  const [batchLoading, setBatchLoading] = useState(false);
+  const [batch, setBatch] = useState([]);
   const [providerUsed, setProviderUsed] = useState(null);
   const [saved, setSaved] = useState(false);
 
+  usePageMeta({
+    title: anime?.title && `Nonton ${anime.title}`,
+    description: anime?.synopsis?.paragraphs?.[0],
+    image: anime?.poster,
+  });
+
   useEffect(() => {
-    const fetchAnimeData = async () => {
+    const ctrl = new AbortController();
+    const { signal } = ctrl;
+    const load = async () => {
       setLoading(true);
       setError(null);
       setAnime(null);
+      setProviderUsed(null);
+      setBatch([]);
 
-      const initialProvider = (providerParam || 'otakudesu').toLowerCase();
-      const startIndex = PROVIDER_ORDER.indexOf(initialProvider);
-      const orderedProviders = startIndex >= 0
-        ? [...PROVIDER_ORDER.slice(startIndex), ...PROVIDER_ORDER.slice(0, startIndex)]
-        : PROVIDER_ORDER;
-
-      const fetchByProvider = async (prov, id) => {
-        if (prov === 'samehadaku') return animeAPI.getAnimeDetailSamehadaku(id);
-        if (prov === 'stream') return animeAPI.getAnimeDetailStream(id);
-        return animeAPI.getAnimeDetail(id);
-      };
-
-      let found = false;
-      let fatal = null;
-      let lastRequestError = null;
-      // Request-level failures (404/429/5xx/network) fall through to the next
-      // provider; only programmer errors stop the fallback.
-      const isRequestError = (err) => {
-        if (err instanceof APIError) return true;
-        const msg = String(err?.message || '');
-        return /gagal terhubung|sibuk|rate limit|server error|network|fetch|timeout|429|5\d{2}/i.test(msg);
-      };
-      try {
-        for (const prov of orderedProviders) {
-          try {
-            const data = await fetchByProvider(prov, animeId);
-            const payload = data?.data || null;
-            if (payload) {
-              setAnime({ ...payload, __provider: prov });
-              setProviderUsed(prov);
-              found = true;
-              break;
-            }
-          } catch (err) {
-            if (err?.name === 'AbortError') { lastRequestError = err; break; }
-            if (isRequestError(err)) { lastRequestError = err; continue; }
-            fatal = err?.message ?? String(err);
-            break;
-          }
+      const start = Math.max(0, PROVIDER_ORDER.indexOf((providerParam || '').toLowerCase()));
+      const order = [...PROVIDER_ORDER.slice(start), ...PROVIDER_ORDER.slice(0, start)];
+      let failure = null;
+      for (const provider of order) {
+        try {
+          const payload = (await DETAIL_FETCHER[provider](animeId, { signal }))?.data;
+          if (signal.aborted) return;
+          // Some providers answer unknown slugs with an empty shell.
+          if (!payload?.title) continue;
+          setAnime(payload);
+          setProviderUsed(provider);
+          setLoading(false);
+          return;
+        } catch (err) {
+          if (signal.aborted) return;
+          if (!(err instanceof APIError && err.statusCode === 404)) failure ??= err;
         }
-        if (!found) {
-          if (fatal) { setAnime(null); setError(fatal); }
-          else if (lastRequestError && !(lastRequestError instanceof APIError && lastRequestError.statusCode === 404)) {
-            setAnime(null);
-            setError(lastRequestError?.message ?? String(lastRequestError));
-          } else { setAnime(null); setError(null); }
-        }
-      } finally { setLoading(false); }
+      }
+      setError(failure ? failure.message : null);
+      setLoading(false);
     };
-    fetchAnimeData();
-    // Fetch on slug/provider change only; the fallback outcome uses locals
-    // (not `error` state) so a failed provider attempt never refetch-loops.
+    load();
+    return () => ctrl.abort();
   }, [animeId, providerParam]);
 
   // Sync bookmark state when slug/provider resolves
@@ -93,39 +89,17 @@ const AnimeDetail = () => {
     }));
   };
 
+  // Optional download links; only Otakudesu publishes batches here.
   useEffect(() => {
-    if ((providerUsed || (providerParam || 'otakudesu').toLowerCase()) !== 'otakudesu') return;
-    const extractBatchUrl = (val) => {
-      if (!val) return null;
-      if (typeof val === 'string' && val.startsWith('http')) return val;
-      if (typeof val === 'object') {
-        const u = val.url || val.batchUrl || val.downloadUrl || val.href;
-        if (typeof u === 'string' && u.startsWith('http')) return u;
-        if (Array.isArray(val)) {
-          const first = val[0];
-          if (typeof first === 'string') return first;
-          if (first?.url) return first.url;
-        }
-        if (Array.isArray(val.list) && val.list[0]?.url) return val.list[0].url;
-      }
-      return null;
-    };
-
-    if (anime?.batch) {
-      const url = extractBatchUrl(anime.batch);
-      if (url) { setBatchUrl(url); return; }
-    }
-    const slugOrId = anime?.slug ?? anime?.animeId ?? animeId;
-    if (!slugOrId) return;
-    setBatchLoading(true);
-    animeAPI.getBatch(slugOrId)
-      .then((res) => {
-        const url = extractBatchUrl(res?.data) || extractBatchUrl(res);
-        if (url) setBatchUrl(url);
-      })
-      .catch(() => {})
-      .finally(() => setBatchLoading(false));
-  }, [anime?.slug, anime?.animeId, anime?.batch, animeId, providerUsed, providerParam]);
+    const batchId = providerUsed === 'otakudesu' ? anime?.batch?.batchId : null;
+    if (!batchId) return undefined;
+    const ctrl = new AbortController();
+    animeAPI.getBatch(batchId, { signal: ctrl.signal }).then(
+      (res) => { if (!ctrl.signal.aborted) setBatch(batchQualities(res?.data)); },
+      () => {},
+    );
+    return () => ctrl.abort();
+  }, [anime, providerUsed]);
 
   if (loading) {
     return (
@@ -154,27 +128,13 @@ const AnimeDetail = () => {
     );
   }
 
-  const batchLink = (typeof batchUrl === 'string' && batchUrl.startsWith('http')) ? batchUrl
-    : (typeof anime?.batch === 'string' && anime.batch.startsWith('http')) ? anime.batch
-    : null;
-  const providerLabel = (() => {
-    const p = (providerUsed || providerParam || 'otakudesu').toLowerCase();
-    if (p === 'samehadaku') return 'Samehadaku';
-    if (p === 'stream') return 'Stream';
-    return 'Otakudesu';
-  })();
-
+  const providerLabel = PROVIDER_LABEL[providerUsed];
   const episodeList = anime.episodeList ?? [];
   const totalEpisodes = anime.episodes ?? anime.episodeCount ?? episodeList.length;
-  const watchTo = (epId) => providerUsed
-    ? { pathname: `/watch/${epId}`, search: `?provider=${providerUsed}` }
-    : `/watch/${epId}`;
-  const getEpisodeNum = (ep) => {
-    const num = ep.eps ?? ep.episodeNumber ?? ep.number ?? ep.title;
-    const parsed = parseInt(num, 10);
-    return isNaN(parsed) ? 999 : parsed;
-  };
-  const sortedEpisodeList = episodeList.slice().sort((a, b) => getEpisodeNum(a) - getEpisodeNum(b));
+  const watchTo = (epId) => ({ pathname: `/watch/${epId}`, search: `?provider=${providerUsed}` });
+  const sortedEpisodeList = episodeList
+    .map((ep) => ({ ...ep, number: episodeNumberOf(ep) }))
+    .sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity));
   const firstEpisode = sortedEpisodeList.length > 0 ? sortedEpisodeList[0] : null;
 
   return (
@@ -190,7 +150,8 @@ const AnimeDetail = () => {
           <img
             src={anime.poster ?? anime.poster_url ?? ''}
             alt={anime.title ?? 'Poster'}
-            onError={(e) => { e.target.src = 'https://via.placeholder.com/200x300/1a1a26/ff3e9a?text=No+Poster'; }}
+            referrerPolicy="no-referrer"
+            onError={showPlaceholder(anime.title)}
           />
         </div>
         <div className="detail-info">
@@ -207,28 +168,19 @@ const AnimeDetail = () => {
 
           {anime.genreList?.length > 0 && (
             <div className="anime-genres">
-              {anime.genreList.map((genre, idx) => (
-                <Link key={idx} to={`/genres?genre=${genre.genreId}`} className="genre-link">
-                  {genre.title}
-                </Link>
-              ))}
+              {anime.genreList.map((genre) => (genre.genreId ? (
+                <Link key={genre.title} to={`/genres?genre=${genre.genreId}`} className="genre-link">{genre.title}</Link>
+              ) : (
+                <span key={genre.title} className="genre-link">{genre.title}</span>
+              )))}
             </div>
           )}
 
           <div className="anime-actions">
             {firstEpisode?.episodeId && (
               <Link to={watchTo(firstEpisode.episodeId)} className="btn btn-primary">
-                <Icon name="play" size={16} /> Putar Episode 1
+                <Icon name="play" size={16} /> Putar Episode {firstEpisode.number ?? 1}
               </Link>
-            )}
-            {(batchLink || batchLoading) && (
-              batchLink ? (
-                <a href={batchLink} className="btn btn-secondary" target="_blank" rel="noopener noreferrer">
-                  <Icon name="download" size={16} /> Download Batch
-                </a>
-              ) : (
-                <span className="btn btn-secondary" style={{ opacity: 0.6 }}><Icon name="download" size={16} /> Memuat batch...</span>
-              )
             )}
             <button
               type="button"
@@ -253,6 +205,24 @@ const AnimeDetail = () => {
         )}
       </div>
 
+      {batch.length > 0 && (
+        <details className="batch-downloads">
+          <summary><Icon name="download" size={16} /> Download batch</summary>
+          <ul className="batch-downloads__list">
+            {batch.map((q) => (
+              <li key={q.title} className="batch-downloads__row">
+                <span className="batch-downloads__quality">{q.title}{q.size && <small>{q.size}</small>}</span>
+                <span className="batch-downloads__links">
+                  {q.urls.map((u) => (
+                    <a key={u.url} href={u.url} target="_blank" rel="noopener noreferrer">{u.title}</a>
+                  ))}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
       {sortedEpisodeList.length > 0 && (
         <div className="episode-list">
           <div className="episode-list-header">
@@ -266,7 +236,7 @@ const AnimeDetail = () => {
                 className="episode-item"
               >
                 <span className="episode-title">
-                  Episode {episode.eps ?? episode.episodeNumber ?? episode.title ?? idx + 1}
+                  {episode.number != null ? `Episode ${episode.number}` : episode.title ?? `Episode ${idx + 1}`}
                 </span>
                 {episode.date && <span className="episode-date">{episode.date}</span>}
               </Link>

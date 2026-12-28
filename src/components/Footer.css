@@ -80,13 +80,6 @@
   color: var(--text-primary);
 }
 
-.footer-link-btn {
-  background: none;
-  border: none;
-  cursor: pointer;
-  text-align: left;
-}
-
 /* ---- DonateCard (compact panel) ---- */
 .footer-donate-card {
   background: var(--surface-2);
@@ -146,91 +139,6 @@
   text-align: center;
   line-height: 1.5;
   opacity: 0.75;
-}
-
-/* ========== REPORT MODAL ========== */
-.report-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.7);
-  backdrop-filter: blur(4px);
-  z-index: var(--z-modal);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-4);
-}
-
-.report-panel {
-  background: var(--surface-1);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-xl);
-  padding: var(--space-6);
-  max-width: 480px;
-  width: 100%;
-  position: relative;
-  animation: fadeInUp 0.3s ease-out;
-}
-
-.report-close {
-  position: absolute;
-  top: var(--space-4);
-  right: var(--space-4);
-  background: none;
-  border: none;
-  color: var(--text-muted);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-1);
-  min-width: 28px;
-  min-height: 28px;
-  transition: color var(--transition-fast);
-}
-
-.report-close:hover {
-  color: var(--text-primary);
-}
-
-.report-title {
-  font-family: var(--font-display);
-  font-size: var(--text-lg);
-  font-weight: 600;
-  margin-bottom: var(--space-2);
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.report-hint {
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-  margin-bottom: var(--space-4);
-}
-
-.report-textarea {
-  width: 100%;
-  padding: var(--space-3);
-  background: var(--bg);
-  color: var(--text-primary);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  font-family: var(--font-body);
-  font-size: var(--text-sm);
-  resize: vertical;
-  margin-bottom: var(--space-4);
-}
-
-.report-textarea:focus {
-  border-color: var(--accent);
-  outline: none;
-}
-
-.report-actions {
-  display: flex;
-  gap: var(--space-3);
-  justify-content: flex-end;
 }
 
 /* ========== RESPONSIVE ========== */

@@ -1,45 +1,13 @@
-/* ========== SEARCH PAGE ========== */
-.search-page {
-  animation: fadeInUp 0.5s ease-out;
-}
-
-.search-hero {
-  text-align: center;
-  margin-bottom: var(--space-8);
-}
-
-.search-hero .main-title {
-  margin-bottom: var(--space-2);
-}
-
-.search-results-info {
-  text-align: center;
-  margin-bottom: var(--space-4);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
-
-.search-suggestions {
+.search-notice {
   display: flex;
-  gap: var(--space-2);
+  align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
-  justify-content: center;
-  margin-top: var(--space-3);
-}
-
-.search-suggestion-tag {
-  padding: var(--space-1) var(--space-3);
-  background: var(--color-surface);
-  border: var(--border-thin) solid var(--color-border);
-  border-radius: var(--radius-full);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  cursor: pointer;
-  transition: all var(--transition-fast);
-  text-decoration: none;
-}
-.search-suggestion-tag:hover {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
-  background: rgba(255, 62, 154, 0.06);
+  gap: var(--space-3);
+  margin-bottom: var(--space-6);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-1);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
 }

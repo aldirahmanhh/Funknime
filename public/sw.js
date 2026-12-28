@@ -1,7 +1,7 @@
 // Service Worker for Funknime PWA
 // IMPORTANT: bump CACHE_VERSION on every release. Both the precache and the
 // runtime cache key derive from it, so old caches are wiped on activation.
-const CACHE_VERSION = 'v11';
+const CACHE_VERSION = 'v12';
 const CACHE_NAME = `funknime-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `funknime-runtime-${CACHE_VERSION}`;
 
@@ -39,6 +39,10 @@ self.addEventListener('activate', (event) => {
 const isStaticExt = (pathname) =>
   /\.(js|mjs|css|png|jpg|jpeg|svg|gif|webp|woff2?)$/i.test(pathname);
 
+// An SPA fallback can answer a missing asset with index.html and status 200.
+// Caching that would pin HTML under a .js URL and break the route for good.
+const isHtml = (res) => (res.headers.get('content-type') || '').includes('text/html');
+
 // Fetch — strategy depends on request type:
 // - navigation HTML → network-first (so users see new releases ASAP)
 // - hashed assets   → cache-first (immutable URLs are safe to cache forever)
@@ -67,7 +71,7 @@ self.addEventListener('fetch', (event) => {
       fetch(request)
         .then((res) => {
           // Update cached shell so offline users get latest snapshot
-          if (res.ok) {
+          if (res.ok && isHtml(res)) {
             const copy = res.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy));
           }
@@ -84,7 +88,7 @@ self.addEventListener('fetch', (event) => {
       caches.match(request).then((cached) => {
         const fetchAndUpdate = fetch(request)
           .then((res) => {
-            if (res && res.ok && res.status === 200) {
+            if (res.status === 200 && !isHtml(res)) {
               const copy = res.clone();
               caches.open(RUNTIME_CACHE).then((cache) => {
                 // Hashed assets are safe to keep; non-hashed also fine because
@@ -94,7 +98,7 @@ self.addEventListener('fetch', (event) => {
             }
             return res;
           })
-          .catch(() => cached);
+          .catch(() => cached || Response.error());
 
         return cached || fetchAndUpdate;
       })

@@ -1,16 +1,27 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { animeAPI } from '../services/api';
+import { mergeAnimeLists, providerHintOf } from '../utils/animeUtils';
 import AnimeCard from './AnimeCard';
 import ErrorPage from './ErrorPage';
+import { SkeletonAnimeGrid } from './Skeleton';
 import './Genres.css';
+
+const genreSlug = (g) => g.otakSlug ?? g.sameId;
 
 const Genres = () => {
   const [genres, setGenres] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [selectedGenre, setSelectedGenre] = useState(null);
-  const [animeByGenre, setAnimeByGenre] = useState([]);
-  const [genreLoading, setGenreLoading] = useState(false);
+  // The genre lives in the URL, so links from detail pages and refreshes work.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const genreParam = searchParams.get('genre');
+  const selectedGenre = useMemo(
+    () => (genreParam && genres.find((g) => g.otakSlug === genreParam || g.sameId === genreParam)) || null,
+    [genres, genreParam],
+  );
+  const [result, setResult] = useState(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -19,10 +30,11 @@ const Genres = () => {
       setError(null);
       try {
         const [otak, same] = await Promise.all([
-          animeAPI.getGenres('otakudesu'),
+          animeAPI.getGenres('otakudesu').catch(() => null),
           animeAPI.getGenres('samehadaku').catch(() => null),
         ]);
         if (cancelled) return;
+        if (!otak && !same) throw new Error('Sumber data tidak bisa dihubungi.');
 
         const normalizeList = (data, provider) => {
           const raw = data?.data?.genreList ?? data?.genreList ?? (Array.isArray(data) ? data : []);
@@ -71,50 +83,28 @@ const Genres = () => {
     return () => { cancelled = true; };
   }, []);
 
-  const handleGenreClick = async (genre) => {
-    setSelectedGenre(genre);
-    setGenreLoading(true);
-    setAnimeByGenre([]);
-    try {
-      const results = [];
-      if (genre.otakSlug) {
-        try {
-          const res = await animeAPI.getAnimeByGenre(genre.otakSlug, 'otakudesu');
-          const list = res?.data?.animeList ?? res?.animeList ?? [];
-          list.forEach((a) => results.push({ ...a, provider: 'otakudesu', providers: ['otakudesu'] }));
-        } catch {
-          // Ignore API errors
-        }
-      }
-      if (genre.sameId) {
-        try {
-          const res = await animeAPI.getAnimeByGenre(genre.sameId, 'samehadaku');
-          const list = res?.data?.animeList ?? res?.animeList ?? [];
-          list.forEach((a) => results.push({ ...a, provider: 'samehadaku', providers: ['samehadaku'] }));
-        } catch {
-          // Ignore API errors
-        }
-      }
+  useEffect(() => {
+    if (!selectedGenre) return undefined;
+    const ctrl = new AbortController();
+    const options = { signal: ctrl.signal };
+    const { otakSlug, sameId } = selectedGenre;
+    const none = Promise.resolve(null);
+    Promise.allSettled([
+      otakSlug ? animeAPI.getAnimeByGenre(otakSlug, 'otakudesu', options) : none,
+      sameId ? animeAPI.getAnimeByGenre(sameId, 'samehadaku', options) : none,
+    ]).then(([otak, same]) => {
+      if (ctrl.signal.aborted) return;
+      const items = mergeAnimeLists(otak.value?.data?.animeList, same.value?.data?.animeList);
+      const failure = otak.reason ?? same.reason;
+      setResult({ genre: selectedGenre, items, error: items.length === 0 ? failure?.message : null });
+    });
+    return () => ctrl.abort();
+  }, [selectedGenre, attempt]);
 
-      const normKey = (item) => (item.title || item.name || '').toString().toLowerCase().replace(/\s+/g, '').trim();
-      const map = new Map();
-      results.forEach((item) => {
-        const key = normKey(item);
-        const existing = map.get(key);
-        if (existing) {
-          const providers = Array.from(new Set([...(existing.providers || []), ...(item.providers || [])]));
-          map.set(key, { ...existing, ...item, providers, provider: providers.includes('otakudesu') ? 'otakudesu' : providers[0] });
-        } else {
-          map.set(key, item);
-        }
-      });
-      setAnimeByGenre(Array.from(map.values()));
-    } catch {
-      setAnimeByGenre([]);
-    } finally {
-      setGenreLoading(false);
-    }
-  };
+  const current = result?.genre === selectedGenre ? result : null;
+  const animeByGenre = current?.items ?? [];
+  const genreLoading = !current;
+  const select = (genre) => { setResult(null); setSearchParams(genre ? { genre: genreSlug(genre) } : {}); };
 
   if (error && !loading) {
     return (
@@ -130,7 +120,7 @@ const Genres = () => {
         <h1>Jelajahi Genre</h1>
         <p className="subtitle">
           {genres.length > 0
-            ? `${genres.length} genre tersedia dari Otakudesu &amp; Samehadaku`
+            ? `${genres.length} genre tersedia dari Otakudesu & Samehadaku`
             : 'Temukan anime berdasarkan genre favorit'}
         </p>
       </header>
@@ -148,7 +138,7 @@ const Genres = () => {
                   key={idx}
                   type="button"
                   className={`genre-card${isSelected ? ' genre-card--active' : ''}`}
-                  onClick={() => handleGenreClick(genre)}
+                  onClick={() => select(isSelected ? null : genre)}
                   aria-pressed={isSelected}
                 >
                   <span className="genre-card-name">{genre.title || genre.name}</span>
@@ -170,7 +160,7 @@ const Genres = () => {
                 <button
                   type="button"
                   className="btn btn-secondary btn--sm"
-                  onClick={() => { setSelectedGenre(null); setAnimeByGenre([]); }}
+                  onClick={() => select(null)}
                   aria-label="Hapus filter genre"
                 >
                   Hapus
@@ -178,7 +168,9 @@ const Genres = () => {
               </div>
 
               {genreLoading ? (
-                <div className="loading-container"><div className="spinner" /><p>Memuat anime...</p></div>
+                <SkeletonAnimeGrid count={12} />
+              ) : current.error ? (
+                <ErrorPage title="Gagal memuat genre" message={current.error} onRetry={() => { setResult(null); setAttempt((n) => n + 1); }} />
               ) : animeByGenre.length === 0 ? (
                 <div className="empty-state">
                   <p>Tidak ada anime di genre <strong>{selectedGenre.title}</strong>.</p>
@@ -187,14 +179,10 @@ const Genres = () => {
                 <div className="anime-grid">
                   {animeByGenre.map((anime, idx) => (
                     <AnimeCard
-                      key={anime.animeId ?? anime.slug ?? idx}
+                      key={`${anime.provider}:${anime.animeId ?? idx}`}
                       anime={anime}
                       index={idx}
-                      providerHint={
-                        anime.providers?.length > 1
-                          ? 'Otakudesu & Samehadaku'
-                          : (anime.provider === 'samehadaku' ? 'Samehadaku' : 'Otakudesu')
-                      }
+                      providerHint={providerHintOf(anime)}
                     />
                   ))}
                 </div>

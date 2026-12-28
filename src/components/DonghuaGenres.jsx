@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { animeAPI } from '../services/api';
+import ErrorPage from './ErrorPage';
+import './Genres.css';
 
 const DonghuaGenres = () => {
   const [genres, setGenres] = useState([]);
@@ -38,14 +40,14 @@ const DonghuaGenres = () => {
   const { genres: genreList, years, seasons } = categorize();
   const getList = () => {
     if (filter === 'genres') return genreList;
-    if (filter === 'years') return years.sort((a, b) => b.name.localeCompare(a.name));
+    if (filter === 'years') return [...years].sort((a, b) => b.name.localeCompare(a.name));
     if (filter === 'seasons') return seasons;
     return genres;
   };
   const list = getList();
 
   if (loading) return <div className="loading-container main-container"><div className="spinner" /><p>Memuat genre...</p></div>;
-  if (error) return <div className="error-container main-container"><p className="error-message">{error}</p></div>;
+  if (error) return <ErrorPage title="Gagal memuat genre" message={error} onRetry={() => window.location.reload()} />;
 
   return (
     <div className="main-container">
@@ -55,8 +57,8 @@ const DonghuaGenres = () => {
       </header>
 
       <div className="filter-tabs">
-        {[['all', `Semua (${genres.length})`], ['genres', `Genre (${genreList.length})`], ['years', `Tahun (${years.length})`], ['seasons', `Season (${seasons.length})`]].map(([key, label]) => (
-          <button key={key} className={`filter-tab ${filter === key ? 'active' : ''}`} onClick={() => setFilter(key)}>{label}</button>
+        {[['all', 'Semua', genres], ['genres', 'Genre', genreList], ['years', 'Tahun', years], ['seasons', 'Season', seasons]].filter(([, , items]) => items.length > 0).map(([key, label, items]) => (
+          <button key={key} type="button" aria-pressed={filter === key} className={`filter-tab ${filter === key ? 'active' : ''}`} onClick={() => setFilter(key)}>{label} ({items.length})</button>
         ))}
       </div>
 

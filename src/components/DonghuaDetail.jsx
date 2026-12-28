@@ -4,11 +4,10 @@ import { animeAPI } from '../services/api';
 import { getDonghuaHistory, formatTime } from '../utils/donghuaHistory';
 import { isBookmarked, toggleBookmark } from '../utils/bookmarks';
 import { isJunkTitle } from '../utils/historyFactory';
+import { usePageMeta } from '../hooks/usePageMeta';
+import { showPlaceholder } from '../utils/imageOptim';
 import Icon from './Icon';
 import './DonghuaDetail.css';
-
-const isDev = typeof import.meta !== 'undefined' && import.meta.env?.DEV;
-const devLog = (...args) => { if (isDev) console.log(...args); };
 
 const DonghuaDetail = () => {
   const { slug } = useParams();
@@ -18,6 +17,11 @@ const DonghuaDetail = () => {
   const [error, setError] = useState(null);
   const [epSearch, setEpSearch] = useState('');
   const [saved, setSaved] = useState(false);
+  usePageMeta({
+    title: donghua?.title && `Nonton Donghua ${donghua.title}`,
+    description: donghua?.synopsis,
+    image: donghua?.poster,
+  });
   useEffect(() => { setSaved(slug ? isBookmarked('donghua', slug) : false); }, [slug]);
 
   useEffect(() => {
@@ -29,6 +33,8 @@ const DonghuaDetail = () => {
       try {
         setLoading(true);
         setError(null);
+        setDonghua(null);
+        setEpSearch('');
         const res = await animeAPI.getDonghuaDetail(slug, { signal: ctrl.signal });
         if (!cancelled) setDonghua(res?.data ?? res);
       } catch (err) {
@@ -114,8 +120,6 @@ const DonghuaDetail = () => {
     } catch { return null; }
   })();
 
-  devLog('[DonghuaDetail] data:', donghua);
-
   const handleBookmark = () => {
     setSaved(toggleBookmark('donghua', {
       id: slug,
@@ -140,7 +144,7 @@ const DonghuaDetail = () => {
         {poster && (
           <div
             className="dd-hero-bg"
-            style={{ backgroundImage: `url(${poster})` }}
+            style={{ backgroundImage: `url("${encodeURI(poster)}")` }}
             aria-hidden="true"
           />
         )}
@@ -150,10 +154,9 @@ const DonghuaDetail = () => {
             <img
               src={poster}
               alt={`Poster ${title}`}
+              referrerPolicy="no-referrer"
               loading="eager"
-              onError={(e) => {
-                e.target.src = 'https://placehold.co/220x330/16161F/9333EA?text=No+Poster';
-              }}
+              onError={showPlaceholder(title)}
             />
             {status && (
               <span

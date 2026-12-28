@@ -1,13 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { animeAPI } from '../services/api';
+import { mergeAnimeLists } from '../utils/animeUtils';
 import ErrorPage from './ErrorPage';
 import './AZList.css';
 
 const AZList = () => {
   const [allAnime, setAllAnime] = useState([]);
   const [letters, setLetters] = useState([]);
-  const [animeByLetter, setAnimeByLetter] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [selectedLetter, setSelectedLetter] = useState(null);
@@ -19,122 +19,28 @@ const AZList = () => {
       setError(null);
       try {
         const [otakRes, sameRes] = await Promise.all([
-          animeAPI.getUnlimited(),
+          animeAPI.getUnlimited().catch(() => null),
           animeAPI.getListSamehadaku().catch(() => null),
         ]);
         if (cancelled) return;
+        if (!otakRes && !sameRes) throw new Error('Sumber data tidak bisa dihubungi. Coba lagi nanti.');
 
-        const otakGroups = otakRes?.data?.list ?? otakRes?.list ?? [];
-        const otakItems = Array.isArray(otakGroups)
-          ? otakGroups.flatMap((g) =>
-              (g.animeList ?? []).map((a) => {
-                const title = a.title ?? a.name ?? '';
-                const firstChar = (g.startWith || title[0] || '#').toString().toUpperCase();
-                return {
-                  ...a,
-                  title,
-                  providers: ['otakudesu'],
-                  provider: 'otakudesu',
-                  __letter: firstChar,
-                };
-              }),
-            )
-          : [];
+        const flatten = (res) => (res?.data?.list ?? []).flatMap((group) =>
+          (group.animeList ?? []).map((a) => ({
+            ...a,
+            letter: String(group.startWith || a.title?.[0] || '#').toUpperCase(),
+          })));
 
-        let sameItems = [];
-        if (sameRes) {
-          const root = sameRes?.data ?? sameRes ?? {};
-          const raw =
-            root.list ??
-            root.animeList ??
-            (Array.isArray(root) ? root : []);
-
-          if (Array.isArray(raw) && raw.length > 0) {
-            // Bentuk grup per huruf: [{ startWith, animeList: [] }, ...]
-            if (Array.isArray(raw[0]?.animeList)) {
-              sameItems = raw.flatMap((g) =>
-                (g.animeList ?? []).map((a) => {
-                  const title = a.title ?? a.name ?? '';
-                  const firstChar = (g.startWith || title[0] || '#').toString().toUpperCase();
-                  const href = a.href || a.url || '';
-                  const slugFromHref = href.split('/').filter(Boolean).pop();
-                  return {
-                    ...a,
-                    title,
-                    animeId: a.animeId ?? a.slug ?? slugFromHref,
-                    providers: ['samehadaku'],
-                    provider: 'samehadaku',
-                    __letter: firstChar,
-                  };
-                }),
-              );
-            } else {
-              // Bentuk flat list: animeList: []
-              sameItems = raw.map((a) => {
-                const title = a.title ?? a.name ?? '';
-                const firstChar = (title[0] || '#').toString().toUpperCase();
-                const href = a.href || a.url || '';
-                const slugFromHref = href.split('/').filter(Boolean).pop();
-                return {
-                  ...a,
-                  title,
-                  animeId: a.animeId ?? a.slug ?? slugFromHref,
-                  providers: ['samehadaku'],
-                  provider: 'samehadaku',
-                  __letter: firstChar,
-                };
-              });
-            }
-          }
-        }
-
-        const normalizeKey = (item) =>
-          (item.title || item.name || '').toString().toLowerCase().replace(/\s+/g, ' ').trim();
-
-        const map = new Map();
-
-        [...otakItems, ...sameItems].forEach((item) => {
-          const key = normalizeKey(item);
-          const existing = map.get(key);
-          if (existing) {
-            const providers = Array.from(new Set([...(existing.providers || []), ...(item.providers || [])]));
-            map.set(key, {
-              ...existing,
-              ...item,
-              providers,
-              provider: providers.includes('otakudesu') ? 'otakudesu' : providers[0],
-              __letter: (item.__letter || existing.__letter || '#').toString().toUpperCase(),
-            });
-          } else {
-            map.set(key, item);
-          }
-        });
-
-        const unified = Array.from(map.values());
-
-        const lettersSet = new Set(
-          unified
-            .map((a) => a.__letter)
-            .filter(Boolean)
-            .map((c) => c.toString().toUpperCase()),
-        );
-
-        const sortedLetters = [...lettersSet].sort((a, b) => {
-          if (a === '#') return 1;
-          if (b === '#') return -1;
-          return a.localeCompare(b);
-        });
-
-        unified.sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+        const unified = mergeAnimeLists(flatten(otakRes), flatten(sameRes))
+          .sort((a, b) => (a.title ?? '').localeCompare(b.title ?? ''));
+        const sortedLetters = [...new Set(unified.map((a) => a.letter))].sort((a, b) =>
+          (a === '#') - (b === '#') || a.localeCompare(b));
 
         setAllAnime(unified);
         setLetters(sortedLetters);
-        setAnimeByLetter(unified);
       } catch (err) {
         if (cancelled) return;
-        const msg = (err?.message ?? (typeof err?.toString === 'function' ? err.toString() : String(err))) || 'Gagal memuat daftar A-Z';
-        setError(String(msg));
-        console.error('A-Z fetch error:', err);
+        setError(err?.message ?? 'Gagal memuat daftar A-Z');
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -143,21 +49,10 @@ const AZList = () => {
     return () => { cancelled = true; };
   }, []);
 
-  const handleLetterClick = (letter) => {
-    setSelectedLetter(letter);
-    if (letter == null) {
-      setAnimeByLetter(allAnime);
-      return;
-    }
-    const filtered = allAnime.filter((a) => a.__letter === letter);
-    setAnimeByLetter(filtered);
-  };
-
-  useEffect(() => {
-    if (selectedLetter == null && allAnime.length > 0 && animeByLetter.length === 0) {
-      setAnimeByLetter(allAnime);
-    }
-  }, [selectedLetter, allAnime, animeByLetter.length]);
+  const animeByLetter = useMemo(
+    () => (selectedLetter == null ? allAnime : allAnime.filter((a) => a.letter === selectedLetter)),
+    [allAnime, selectedLetter],
+  );
 
   if (error != null && error !== '' && !loading) {
     return (
@@ -190,7 +85,7 @@ const AZList = () => {
             <button
               type="button"
               className="az-letter-btn"
-              onClick={() => handleLetterClick(null)}
+              onClick={() => setSelectedLetter(null)}
               aria-pressed={selectedLetter == null}
             >
               All
@@ -200,7 +95,7 @@ const AZList = () => {
                 key={idx}
                 type="button"
                 className="az-letter-btn"
-                onClick={() => handleLetterClick(letter)}
+                onClick={() => setSelectedLetter(letter)}
                 aria-pressed={selectedLetter === letter}
                 aria-label={`Anime huruf ${letter}`}
               >
@@ -228,7 +123,7 @@ const AZList = () => {
                   const primaryProvider = hasOtak ? 'otakudesu' : (hasSame ? 'samehadaku' : (providers[0] || 'otakudesu'));
 
                   return (
-                    <li key={id}>
+                    <li key={`${primaryProvider}:${id}`}>
                       <Link to={`/anime/${primaryProvider}/${id}`} className="az-anime-row">
                         <span className="az-anime-title">{title}</span>
                         <span className="az-anime-providers">

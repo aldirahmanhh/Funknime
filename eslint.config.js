@@ -6,11 +6,12 @@ import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
   globalIgnores(['dist']),
-  // API files (Vercel serverless) — Node.js environment
+  // API files (Vercel serverless), tests and scripts: Node.js environment
   {
-    files: ['api/**/*.js'],
+    files: ['api/**/*.js', 'tests/**/*.js', 'scripts/**/*.mjs'],
+    extends: [js.configs.recommended],
     languageOptions: {
-      ecmaVersion: 2020,
+      ecmaVersion: 'latest',
       globals: globals.node,
       sourceType: 'module',
     },

@@ -12,6 +12,12 @@ class ErrorBoundary extends Component {
     return { hasError: true, error };
   }
 
+  // The header lives outside this boundary: moving to another page must clear
+  // the error instead of leaving the site stuck on it.
+  componentDidUpdate(prev) {
+    if (this.state.hasError && prev.resetKey !== this.props.resetKey) this.handleReset();
+  }
+
   componentDidCatch(error, errorInfo) {
     if (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.DEV) {
       console.error('[ErrorBoundary] Render error:', error, errorInfo);
@@ -37,7 +43,7 @@ class ErrorBoundary extends Component {
           Halaman ini gagal dimuat. Coba muat ulang atau kembali ke beranda.
         </p>
         <p className="error-hint">
-          Kalau masalahnya terus muncul, kabarin kami lewat tombol "Laporkan Bug" di footer.
+          Kalau masalahnya terus muncul, kabarin kami lewat "Lapor bug" di bawah halaman.
         </p>
         <div className="error-actions">
           <button type="button" className="btn btn-primary" onClick={this.handleReload}>

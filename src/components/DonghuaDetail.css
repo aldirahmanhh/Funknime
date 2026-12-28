@@ -2,6 +2,9 @@
 
 .dd-hero-wrap {
   position: relative;
+  /* The scaled backdrop must not widen the page. */
+  overflow: clip;
+  border-radius: var(--radius-lg);
   margin-bottom: var(--space-6);
 }
 

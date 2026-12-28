@@ -16,8 +16,9 @@ Operational notes for OpenCode sessions on this repo.
     with "Invalid output options" then crashes at runtime.
   - Don't set `build.minify: 'esbuild'` — esbuild is no longer bundled with
     Vite 8. Default minifier is fine, just leave `minify` unset.
-- The dev server proxies `/api/*` to production (`https://www.mrfunk.my.id`),
-  so local dev exercises the real serverless functions — don't mock `/api`.
+- The dev server runs `/api/img-proxy` and `/api/desustream-page` from the
+  local `api/` source; `/api/trakteer` proxies to production because it needs
+  the server-side key.
 - PWA: `public/sw.js` is hand-written. **Bump `CACHE_VERSION` on every
   release** that ships changes to cached assets, otherwise users keep stale
   JS/CSS until they manually clear cache. `/api/*`, `/sitemap.xml`, and
@@ -40,15 +41,18 @@ Operational notes for OpenCode sessions on this repo.
   are banned — use `src/components/Icon.jsx` (inline SVG set, no dependency).
 - `src/main.jsx` — bootstraps, imports CSS in load order. Order matters:
   `index.css` (tokens + reset + primitives) →
-  `donghua-pages.css` → `anti-ads.css` → `mobile-optimizations.css` →
+  `donghua-pages.css` → `mobile-optimizations.css` →
   `polish.css`. **`polish.css` must stay last** — it intentionally overrides.
   (The old `themes.css` / `neobrutalism-redesign.css` were removed in the
   2026 redesign; don't reintroduce them.)
-- `src/services/api.js` — single HTTP layer for all data providers. Two-layer
-  cache (memory + localStorage under `fnk_cache_` keys) + global rate limiter
-  (40 req/min). Requests run in parallel; the limiter only delays when
-  approaching the cap. Pass `{ priority: true }` for episode/server/chapter
-  endpoints and `{ signal }` to support cancellation.
+- `src/services/http.js` — the only fetch layer: two-layer cache (memory +
+  localStorage under `fnk_cache_` keys), in-flight dedupe, global rate limiter
+  (40 req/min, 45 for `{ priority: true }`). Upstream reports failures inside
+  HTTP 200 bodies (`success: false`); those throw `APIError` and are never
+  cached. Expired list data is served while a source is down, streams are not.
+- `src/services/api.js` — endpoints and response normalizers. Comic list
+  methods return `{ items, hasMore }`. Pass `{ priority: true }` for
+  episode/server/chapter calls and `{ signal }` to support cancellation.
 - `src/contexts/ThemeContext.jsx` — compatibility shim. MrFunk ships ONE
   signature dark theme (DESIGN.md §0); `setTheme` is a deliberate no-op and
   `data-theme="dark"` is fixed on `<html>`. Don't build theme-switcher UI on
@@ -62,6 +66,19 @@ Operational notes for OpenCode sessions on this repo.
 - `api/trakteer.js` — Vercel serverless proxy for the Trakteer public API.
   Reads `TRAKTEER_API_KEY` from env. CORS is restricted to mrfunk.my.id
   (with localhost added in non-prod). Keep input validation in place.
+- `api/_lib/safeFetch.js` — shared by both proxies: checks the host allowlist
+  on every redirect hop and caps body size. Never fetch a user-supplied URL
+  without it.
+- `api/desustream-page.js` — re-serves third-party player HTML from our domain.
+  Its CSP `sandbox allow-scripts` keeps that HTML in an opaque origin; adding
+  `allow-same-origin` would hand it our users' storage. It talks to `Watch`
+  through `funknime:*` postMessages.
+- `src/data/donghuaPosters.json` — donghua slug → AniList cover. The provider's
+  image host (anichin.moe) answers 403 to every other site. `npm run posters`
+  adds new titles (~5–15 minutes); hand-corrected entries survive a rerun.
+  Titles without a cover show a placeholder carrying their name.
+- `src/utils/seo.js` + `RouteEffects` — per-route title/description/canonical.
+  Detail pages override through `usePageMeta`. New routes need an entry.
 - `api/img-proxy.js` — serverless image proxy (`/api/img-proxy?url=…`) that
   fetches hotlink-protected comic images without a Referer header (response
   headers override `<img referrerPolicy>`). Its host allowlist must be updated
@@ -70,7 +87,9 @@ Operational notes for OpenCode sessions on this repo.
 ## External services
 
 - Anime/donghua data: `https://www.sankavollerei.web.id/anime`; komik lives
-  under `/comic/westmanga` on the same domain (`COMIC_BASE_URL` in api.js).
+  under `/comic/bacakomik` on the same domain. Westmanga is blocked upstream
+  (403 since 2026-12); `npm run check:api` shows which endpoints still answer.
+  Do not probe guessed paths, the upstream bans IPs for it.
   Genre filter takes numeric ids (`/genre/:id`); slugs resolve via `/genres`.
   Chapter lists + reader images are newest-first; nav derives from the list.
   Free tier ~50 req/min — the in-app limiter targets 40 to stay clear of 429.
@@ -88,7 +107,10 @@ Operational notes for OpenCode sessions on this repo.
   `no-unused-vars` allows names matching `^[A-Z_]` and `_`-prefixed args
   (so React component imports and constants don't trip it).
 - `npm run preview` — preview the prod build locally.
-- No test runner is configured. If you add one, prefer Vitest.
+- `npm test` — `node:test` suites in `tests/`, no extra dependency.
+- `npm run check:api` — live health check of every provider endpoint in use
+  (~2 minutes, spaced out to respect the upstream limit).
+- CI (`.github/workflows/ci.yml`) runs lint, tests and build.
 
 There is no Prettier or TypeScript. Don't introduce them without asking.
 
@@ -101,7 +123,7 @@ There is no Prettier or TypeScript. Don't introduce them without asking.
   treats `episodes[length - 1]` as Episode 1 and `episodes[0]` as the
   latest. The labels were swapped once — don't swap them back.
 - Console logging in production is forbidden. Use the `devLog/devWarn`
-  helpers (gated by `import.meta.env.DEV`) that exist in `api.js` and
+  helpers (gated by `import.meta.env.DEV`) that exist in `http.js` and
   `Watch.jsx`. Add equivalent helpers when adding noisy modules.
 - Inline styles are tolerated only for one-off positioning. Anything reusable
   belongs in `polish.css` or a component-scoped `.css` file. Several past

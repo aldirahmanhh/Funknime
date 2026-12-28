@@ -232,6 +232,16 @@ before page composition. States listed are REQUIRED unless noted.
 - Numbered pagination: pills; current = accent-soft bg + text-primary;
   `aria-current="page"`
 
+### NextEpisodeOverlay
+- Covers the player when an episode ends: rgba(10,10,16,.88) scrim, one line
+  of text (Lg, 600) with a tabular countdown from 8s
+- Actions: Button(primary) "Putar sekarang" (receives focus), Button(secondary)
+  "Batal"; cancelling keeps the finished episode on screen
+
+### BatchDownloads
+- Native `<details>`, surface-1, radius lg; one row per quality: name, size
+  (muted), mirror links; hidden when the provider has no batch
+
 ### ProgressBar (watch resume)
 - Track: surface-3 hairline 4px; fill: `--accent`; tabular time labels
 - Focusable slider semantics where interactive

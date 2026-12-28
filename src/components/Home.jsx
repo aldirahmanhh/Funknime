@@ -4,14 +4,15 @@ import { animeAPI, comicAPI } from '../services/api';
 import { SkeletonAnimeGrid } from './Skeleton';
 import AnimeCard from './AnimeCard';
 import AnimeCarousel from './AnimeCarousel';
-import Footer from './Footer';
 import { getWatchHistory, formatTime } from '../utils/watchHistory';
 import { getDonghuaHistory, formatTime as fmtDong } from '../utils/donghuaHistory';
 import { getKomikHistory, parseChapterNum } from '../utils/komikHistory';
-import { mergeAnimeLists } from '../utils/animeUtils';
+import { mergeAnimeLists, providerHintOf } from '../utils/animeUtils';
 import { getHighResPoster } from '../utils/imageOptim';
 import Icon from './Icon';
-import ComicTypeBadge from './ComicTypeBadge';
+import ComicCard from './ComicCard';
+import ComicImage from './ComicImage';
+import DonghuaPoster from './DonghuaPoster';
 import './Home.css';
 
 const DAY_ORDER = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
@@ -30,55 +31,6 @@ const cancelIdle = (id) => {
   } else {
     clearTimeout(id);
   }
-};
-
-const isDev = typeof import.meta !== 'undefined' && import.meta.env?.DEV;
-const proxyImage = (url) => {
-  if (!url) return '';
-  if (url.startsWith('/api/img-proxy') || url.startsWith('data:')) return url;
-  if (isDev) return url;
-  return `/api/img-proxy?url=${encodeURIComponent(url)}`;
-};
-const placeholderImg = (text) =>
-  `data:image/svg+xml,${encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="280" viewBox="0 0 200 280">` +
-    `<rect width="200" height="280" fill="#1a1a26"/>` +
-    `<text x="100" y="140" text-anchor="middle" fill="#9333EA" font-family="sans-serif" font-size="14" font-weight="bold">` +
-    (text || 'Komik').substring(0, 16) +
-    `</text></svg>`
-  )}`;
-
-const HomeKomikCard = ({ comic }) => {
-  const { slug, title, poster, chapter, type, country, rating } = comic;
-  const highRes = getHighResPoster(poster);
-  const posterUrl = highRes ? proxyImage(highRes) : placeholderImg(title);
-  return (
-    <Link to={`/komik/${slug}`} className="anime-card card" title={title}>
-      <div className="card-image-wrapper">
-        <ComicTypeBadge type={type} country={country} />
-        <img
-          src={posterUrl}
-          alt={title}
-          className="poster"
-          loading="lazy"
-          decoding="async"
-          width={320}
-          height={480}
-          sizes="(max-width: 480px) 44vw, (max-width: 768px) 28vw, (max-width: 1024px) 18vw, 158px"
-          referrerPolicy="no-referrer"
-          onError={(e) => { const f = placeholderImg(title); if (e.target.src !== f) e.target.src = f; }}
-        />
-        <div className="card-overlay"><span className="play-icon" aria-hidden="true"><Icon name="book" size={20} /></span></div>
-      </div>
-      <div className="anime-info">
-        <h3>{title}</h3>
-        <div className="meta">
-          {chapter && <span className="episode-count">{chapter}</span>}
-          {rating && <span className="score"><Icon name="star" size={14} /> {rating}</span>}
-        </div>
-      </div>
-    </Link>
-  );
 };
 
 const Home = () => {
@@ -101,11 +53,20 @@ const Home = () => {
 
     const fetchCritical = async () => {
       try {
-        const homeRes = await animeAPI.getHome();
+        let homeError = null;
+        const homeRes = await animeAPI.getHome().catch((err) => { homeError = err; return null; });
         if (cancelled) return;
 
-        const otakOngoing = homeRes?.data?.ongoing?.animeList || [];
-        const otakCompleted = homeRes?.data?.completed?.animeList || [];
+        const otakOngoing = mergeAnimeLists(homeRes?.data?.ongoing?.animeList, [], 'Ongoing');
+        const otakCompleted = mergeAnimeLists(homeRes?.data?.completed?.animeList, [], 'Completed');
+
+        // Otakudesu is down: the other providers can still fill the page.
+        if (homeError) {
+          const filled = await fetchSecondary(otakOngoing, otakCompleted);
+          if (!filled) throw homeError;
+          if (!cancelled) setLoading(false);
+          return;
+        }
 
         setHomeData({ ongoing: otakOngoing, completed: otakCompleted });
         setLoading(false);
@@ -115,11 +76,13 @@ const Home = () => {
           2000,
         );
       } catch (err) {
-        if (!cancelled) setError(err?.message ?? 'Gagal memuat data');
+        if (cancelled) return;
+        setError(err?.message ?? 'Gagal memuat data');
         setLoading(false);
       }
     };
 
+    // Resolves to whether any provider answered.
     const fetchSecondary = async (otakOngoing, otakCompleted) => {
       const [sameOngoingRes, sameCompletedRes, scheduleRes, donghuaOngoingRes, donghuaCompletedRes] = await Promise.all([
         animeAPI.getOngoingSamehadaku().catch(() => null),
@@ -128,7 +91,7 @@ const Home = () => {
         animeAPI.getDonghuaOngoing(1).catch(() => null),
         animeAPI.getDonghuaCompleted(1).catch(() => null),
       ]);
-      if (cancelled) return;
+      if (cancelled) return true;
 
       const sameOngoing = sameOngoingRes?.data?.animeList || [];
       const sameCompleted = sameCompletedRes?.data?.animeList || [];
@@ -142,15 +105,19 @@ const Home = () => {
         completed: donghuaCompletedRes?.completed_donghua || [],
       });
       if (scheduleRes?.data) setScheduleData(scheduleRes);
+      return Boolean(sameOngoingRes || sameCompletedRes || donghuaOngoingRes || donghuaCompletedRes);
     };
 
     fetchCritical();
 
     const idleId = scheduleIdle(
       () => {
-        fetch('/api/trakteer?action=supports&limit=10&page=1')
+        fetch('/api/trakteer?action=supports&limit=50&page=1')
           .then((r) => r.json())
-          .then((d) => { if (d?.result?.data) setTopDonors(d.result.data); })
+          .then((d) => {
+            const donors = Array.isArray(d?.result?.data) ? d.result.data : [];
+            if (!cancelled) setTopDonors([...donors].sort((a, b) => (b.amount || 0) - (a.amount || 0)));
+          })
           .catch(() => {});
       },
       5000,
@@ -172,12 +139,12 @@ const Home = () => {
       setKomikError(null);
       try {
         const [latestRes, populerRes] = await Promise.all([
-          comicAPI.getComicTerbaru(1).catch(() => ({ comics: [] })),
-          comicAPI.getComicPopuler().catch(() => ({ comics: [] })),
+          comicAPI.getComicTerbaru(1).catch(() => null),
+          comicAPI.getComicPopuler().catch(() => null),
         ]);
         if (cancelled) return;
-        const latest = latestRes.comics || [];
-        const populer = populerRes.comics || [];
+        const latest = latestRes?.items ?? [];
+        const populer = populerRes?.items ?? [];
         setKomikData({ latest, populer });
         if (latest.length === 0 && populer.length === 0) {
           setKomikError('Komik gagal dimuat. Coba lagi.');
@@ -233,15 +200,9 @@ const Home = () => {
           </div>
         );
       }
-      const providers = anime.providers || (anime.provider ? [anime.provider] : []);
-      const hasOtak = providers.includes('otakudesu');
-      const hasSame = providers.includes('samehadaku');
-      let providerHint = 'Otakudesu';
-      if (hasOtak && hasSame) providerHint = 'Otakudesu & Samehadaku';
-      else if (hasSame) providerHint = 'Samehadaku';
       return (
         <div className="home-rail-card" key={anime.animeId ?? anime.slug ?? idx}>
-          <AnimeCard anime={{ ...anime, provider: hasOtak ? 'otakudesu' : (hasSame ? 'samehadaku' : anime.provider) }} index={idx} statusOverride={statusOverride} providerHint={providerHint} priority={idx < 4} />
+          <AnimeCard anime={anime} index={idx} statusOverride={statusOverride} providerHint={providerHintOf(anime)} priority={idx < 4} />
         </div>
       );
     });
@@ -261,7 +222,7 @@ const Home = () => {
             <Link to="/komik" className="btn btn-secondary"><Icon name="book" /> Komik</Link>
           </div>
           <div className="home-hero-stats">
-            <span className="home-stat"><strong>2</strong> Provider Anime</span>
+            <span className="home-stat"><strong>3</strong> Provider Anime</span>
             <span className="home-stat-sep">·</span>
             <span className="home-stat">Donghua</span>
             <span className="home-stat-sep">·</span>
@@ -287,7 +248,7 @@ const Home = () => {
           <div className="home-rail-scroll">
             {watchHistory.slice(0, 12).map((item, idx) => (
               <div className="home-rail-card" key={`${item.animeId}-${item.episodeId}-${idx}`}>
-                <Link to={{ pathname: `/watch/${item.episodeId}`, search: item.provider ? `?provider=${item.provider}` : '' }} state={{ provider: item.provider, backAnimeId: item.animeId }} className="anime-card card">
+                <Link to={{ pathname: `/watch/${item.episodeId}`, search: item.provider ? `?provider=${item.provider}` : '' }} state={{ provider: item.provider }} className="anime-card card">
                   <div className="card-image-wrapper">
                     <span className="anime-card-badge anime-card-badge--ongoing">Lanjut</span>
                     {item.poster ? <img src={getHighResPoster(item.poster)} alt={item.animeTitle} className="poster" loading="lazy" decoding="async" width={320} height={480} sizes="(max-width: 480px) 44vw, (max-width: 768px) 28vw, (max-width: 1024px) 18vw, 158px" /> : <div className="home-watch-placeholder"><Icon name="play" size={24} /></div>}
@@ -320,10 +281,10 @@ const Home = () => {
           <div className="home-rail-scroll">
             {donghuaHistory.slice(0, 8).map((item, idx) => (
               <div className="home-rail-card" key={`${item.animeId}-${item.episodeId}-${idx}`}>
-                <Link to={`/watch/${item.episodeId}?provider=donghua`} state={{ provider: 'donghua', backAnimeId: item.animeId }} className="anime-card card">
+                <Link to={`/watch/${item.episodeId}?provider=donghua`} state={{ provider: 'donghua' }} className="anime-card card">
                   <div className="card-image-wrapper">
                     <span className="anime-card-badge anime-card-badge--ongoing">Donghua · Lanjut</span>
-                    {item.poster ? <img src={getHighResPoster(item.poster)} alt={item.animeTitle} className="poster" loading="lazy" decoding="async" width={320} height={480} sizes="(max-width: 480px) 44vw, (max-width: 768px) 28vw, (max-width: 1024px) 18vw, 158px" referrerPolicy="no-referrer" onError={(e)=>{e.target.style.opacity='0.5'}} /> : <div className="home-watch-placeholder"><Icon name="monitor" size={24} /></div>}
+                    <DonghuaPoster slug={item.animeId} src={item.poster} title={item.animeTitle} width={320} height={480} />
                     <div className="card-overlay"><span className="play-icon" aria-hidden="true"><Icon name="play" size={20} /></span></div>
                     {item.currentTime > 0 && item.duration > 0 && (
                       <div className="home-progress-track">
@@ -356,10 +317,10 @@ const Home = () => {
               const progress = item.totalImages ? `${(item.lastPageIndex ?? 0) + 1}/${item.totalImages} hal` : '';
               return (
                 <div className="home-rail-card" key={`${item.komikSlug}-${item.chapterSlug}-${idx}`}>
-                  <Link to={`/komik/read/${item.chapterSlug}`} className="anime-card card">
+                  <Link to={`/komik/read/${item.chapterSlug}`} state={{ komikSlug: item.komikSlug }} className="anime-card card">
                     <div className="card-image-wrapper">
                       <span className="anime-card-badge anime-card-badge--ongoing">Baca · Ch {chNum}</span>
-                      {item.poster ? <img src={proxyImage(item.poster)} alt={item.komikTitle} className="poster" loading="lazy" decoding="async" width={320} height={480} sizes="(max-width: 480px) 44vw, (max-width: 768px) 28vw, (max-width: 1024px) 18vw, 158px" referrerPolicy="no-referrer" onError={(e)=>{e.target.style.opacity='0.5'}} /> : <div className="home-watch-placeholder"><Icon name="book" size={24} /></div>}
+                      {item.poster ? <ComicImage src={item.poster} title={item.komikTitle} className="poster" width={200} height={300} /> : <div className="home-watch-placeholder"><Icon name="book" size={24} /></div>}
                       <div className="card-overlay"><span className="play-icon" aria-hidden="true"><Icon name="book" size={20} /></span></div>
                       {item.scrollProgress > 0 && (
                         <div className="home-progress-track">
@@ -429,7 +390,7 @@ const Home = () => {
           </div>
         )}
         {!donghuaOngoing.length && !donghuaCompleted.length && (
-          <p className="home-rail-empty">Memuat donghua…</p>
+          <p className="home-rail-empty">{donghuaData ? 'Donghua sedang tidak tersedia. Coba lagi nanti.' : 'Memuat donghua…'}</p>
         )}
       </section>
 
@@ -456,7 +417,7 @@ const Home = () => {
                 <div className="home-rail-scroll">
                   {komikPopuler.slice(0, 12).map((comic, idx) => (
                     <div className="home-rail-card" key={comic.slug ?? idx}>
-                      <HomeKomikCard comic={comic} />
+                      <ComicCard comic={comic} />
                     </div>
                   ))}
                 </div>
@@ -468,7 +429,7 @@ const Home = () => {
                 <div className="home-rail-scroll">
                   {komikLatest.slice(0, 12).map((comic, idx) => (
                     <div className="home-rail-card" key={comic.slug ?? idx}>
-                      <HomeKomikCard comic={comic} />
+                      <ComicCard comic={comic} />
                     </div>
                   ))}
                 </div>
@@ -493,7 +454,7 @@ const Home = () => {
         <section className="section">
           <div className="section-header"><h2 className="section-title">Jadwal tayang</h2><Link to="/schedule" className="view-all">Buka jadwal <Icon name="arrow-right" size={14} /></Link></div>
           <div className="schedule-summary-grid">
-            {days.sort((a, b) => {
+            {[...days].sort((a, b) => {
               const ai = DAY_ORDER.indexOf(a.day || '');
               const bi = DAY_ORDER.indexOf(b.day || '');
               return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
@@ -528,10 +489,10 @@ const Home = () => {
             {topDonors.slice(0, 5).map((donor, idx) => {
               const rankClass = idx === 0 ? 'donor-rank--gold' : idx === 1 ? 'donor-rank--silver' : idx === 2 ? 'donor-rank--bronze' : '';
               return (
-                <div key={donor.order_id || idx} className="donor-row">
+                <div key={`${donor.updated_at}-${idx}`} className="donor-row">
                   <span className={`donor-rank num ${rankClass}`} aria-label={`Peringkat ${idx + 1}`}>{idx + 1}</span>
                   <div className="donor-info">
-                    <div className="donor-name">{donor.creator_name || 'Anonim'}</div>
+                    <div className="donor-name">{donor.supporter_name || 'Anonim'}</div>
                     {donor.support_message && <div className="donor-message">&ldquo;{donor.support_message}&rdquo;</div>}
                   </div>
                   <div className="donor-amount">
@@ -561,7 +522,6 @@ const Home = () => {
         </div>
       </section>
 
-      <Footer />
     </div>
   );
 };

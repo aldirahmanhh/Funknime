@@ -1,14 +1,16 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import desustreamPageHandler from './api/desustream-page.js'
+import imgProxyHandler from './api/img-proxy.js'
 
 // https://vite.dev/config/
 
-// Dev-only: serve /api/desustream-page from the real serverless handler
-// instead of proxying it to production (where it 404s until deployed).
-// Every other /api route still proxies to production (see AGENTS.md).
+// Dev-only: run the keyless serverless handlers locally so changes to them are
+// exercised before deploy. /api/trakteer needs a secret key and still proxies
+// to production (see AGENTS.md).
 const localApiHandlers = {
   '/api/desustream-page': desustreamPageHandler,
+  '/api/img-proxy': imgProxyHandler,
 };
 const localApiDevPlugin = () => ({
   name: 'local-api',
@@ -55,7 +57,6 @@ const localApiDevPlugin = () => ({
 export default defineConfig({
   plugins: [react(), localApiDevPlugin()],
   server: {
-    historyApiFallback: true,
     proxy: {
       '/api': {
         target: 'https://www.mrfunk.my.id',
@@ -64,9 +65,6 @@ export default defineConfig({
         rewrite: (path) => path,
       },
     },
-  },
-  preview: {
-    historyApiFallback: true,
   },
   build: {
     target: 'es2020',

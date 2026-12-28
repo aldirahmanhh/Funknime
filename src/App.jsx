@@ -1,7 +1,10 @@
 import { lazy, Suspense } from 'react'
-import { Routes, Route } from 'react-router-dom'
+import { Routes, Route, useLocation } from 'react-router-dom'
 import Home from './components/Home'
 import Header from './components/Header'
+import Footer from './components/Footer'
+import NotFound from './components/NotFound'
+import RouteEffects from './components/RouteEffects'
 import './App.css'
 import { ThemeProvider } from './contexts/ThemeContext'
 import ErrorBoundary from './components/ErrorBoundary'
@@ -44,19 +47,21 @@ const RouteFallback = () => (
 );
 
 function App() {
+  const { pathname } = useLocation();
   if (IS_MAINTENANCE) {
     return <MaintenancePage />;
   }
 
   return (
     <ThemeProvider>
+      <RouteEffects />
       <AnimatedBackground />
       <a href="#main-content" className="skip-link">Lewati ke konten</a>
       <div className="app" style={{ position: 'relative', zIndex: 1 }}>
         <Header />
         <InstallBanner />
         <main id="main-content">
-          <ErrorBoundary>
+          <ErrorBoundary resetKey={pathname}>
             <Suspense fallback={<RouteFallback />}>
               <Routes>
                 <Route path="/" element={<Home />} />
@@ -83,10 +88,12 @@ function App() {
                 <Route path="/komik/type/:type" element={<KomikByType />} />
                 <Route path="/komik/:slug" element={<KomikDetail />} />
                 <Route path="/komik/read/:chapterSlug" element={<KomikReader />} />
+                <Route path="*" element={<NotFound />} />
               </Routes>
             </Suspense>
           </ErrorBoundary>
         </main>
+        {!pathname.startsWith('/komik/read/') && <Footer />}
       </div>
     </ThemeProvider>
   );

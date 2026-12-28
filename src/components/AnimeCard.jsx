@@ -1,19 +1,13 @@
 import { Link } from 'react-router-dom';
 import Icon from './Icon';
-import { getHighResPoster } from '../utils/imageOptim';
-
-const POSTER_FALLBACK =
-  'data:image/svg+xml;utf8,' +
-  encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="280"><rect width="200" height="280" fill="#181822"/><text x="100" y="146" font-family="sans-serif" font-size="56" fill="#2C2C3A" text-anchor="middle">?</text></svg>'
-  );
+import { getHighResPoster, posterPlaceholder, showPlaceholder } from '../utils/imageOptim';
 
 // eslint-disable-next-line react-refresh/only-export-components
 export const normalizeAnime = (anime, index = 0) => {
   const animeId = anime.animeId ?? anime.slug ?? anime.id;
   const title = anime.title ?? anime.name ?? `Anime ${index + 1}`;
   const posterUrl = anime.poster ?? anime.poster_url ?? anime.cover_image ?? anime.thumbnail
-    ?? POSTER_FALLBACK;
+    ?? posterPlaceholder(title);
   const episodes = anime.episodes ?? anime.episodeCount ?? anime.episode_count ?? 0;
   const score = anime.score ?? anime.rating ?? null;
   const releaseDay = anime.releaseDay ?? anime.schedule ?? anime.latestReleaseDate ?? '';
@@ -75,7 +69,7 @@ const AnimeCard = ({ anime, index = 0, innerRef, statusOverride, providerHint, p
           height={480}
           sizes="(max-width: 480px) 44vw, (max-width: 768px) 28vw, (max-width: 1024px) 18vw, 158px"
           referrerPolicy="no-referrer"
-          onError={(e) => { if (e.target.src !== POSTER_FALLBACK) e.target.src = POSTER_FALLBACK; }}
+          onError={showPlaceholder(title)}
         />
         <div className="card-overlay">
           <span className="play-icon"><Icon name="play" size={20} /></span>
@@ -97,5 +91,3 @@ const AnimeCard = ({ anime, index = 0, innerRef, statusOverride, providerHint, p
 };
 
 export default AnimeCard;
-// eslint-disable-next-line react-refresh/only-export-components
-export { normalizeAnime as normalizeAnimeExport };

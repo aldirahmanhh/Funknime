@@ -4,50 +4,23 @@ import { comicAPI } from '../services/api';
 import { getKomikHistory, parseChapterNum } from '../utils/komikHistory';
 import { isBookmarked, toggleBookmark } from '../utils/bookmarks';
 import Icon from './Icon';
+import ComicImage from './ComicImage';
 import ComicTypeBadge from './ComicTypeBadge';
+import { usePageMeta } from '../hooks/usePageMeta';
 import './KomikDetail.css';
 
-const isDev = typeof import.meta !== 'undefined' && import.meta.env?.DEV;
-const devWarn = (...args) => { if (isDev) console.warn('[KomikDetail]', ...args); };
-
-const proxyImage = (url) => {
-  if (!url) return '';
-  if (url.startsWith('/api/img-proxy') || url.startsWith('data:')) return url;
-  if (isDev) return url;
-  return `/api/img-proxy?url=${encodeURIComponent(url)}`;
-};
-
-const extractChapterLabel = (ch) => {
-  if (ch.title) return ch.title;
-  const num = parseChapterNum(ch.slug);
-  return num ? `Chapter ${num}` : ch.slug || 'Chapter ?';
-};
-
-const placeholderImg = (text) =>
-  `data:image/svg+xml,${encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="280" viewBox="0 0 200 280">` +
-    `<rect width="200" height="280" fill="#181822"/>` +
-    `<text x="100" y="140" text-anchor="middle" fill="#7E7E9C" font-family="sans-serif" font-size="14" font-weight="bold">` +
-    (text || 'Komik').substring(0, 16) +
-    `</text></svg>`
-  )}`;
-
-const RekomCard = ({ comic }) => {
-  const cover = comic.poster ? proxyImage(comic.poster) : placeholderImg(comic.title);
-  return (
-    <Link to={`/komik/${comic.slug}`} className="kd-rekom-card" title={comic.title}>
-      <img src={cover} alt={`${comic.title} poster`} className="kd-rekom-card__img" width={56} height={80} loading="lazy" referrerPolicy="no-referrer"
-        onError={(e) => { const f = placeholderImg(comic.title); if (e.target.src !== f) e.target.src = f; }} />
-      <div className="kd-rekom-card__info">
-        <p className="kd-rekom-card__title">{comic.title}</p>
-        <div className="kd-rekom-card__meta">
-          <ComicTypeBadge type={comic.type} country={comic.country} className="kd-rekom-card__type" />
-          {comic.rating && <span className="kd-rekom-card__rating"><Icon name="star" size={12} /> {comic.rating}</span>}
-        </div>
+const RekomCard = ({ comic }) => (
+  <Link to={`/komik/${comic.slug}`} className="kd-rekom-card" title={comic.title}>
+    <ComicImage src={comic.poster} title={comic.title} coverWidth={112} className="kd-rekom-card__img" width={56} height={80} />
+    <div className="kd-rekom-card__info">
+      <p className="kd-rekom-card__title">{comic.title}</p>
+      <div className="kd-rekom-card__meta">
+        <ComicTypeBadge type={comic.type} className="kd-rekom-card__type" />
+        {comic.rating && <span className="kd-rekom-card__rating"><Icon name="star" size={12} /> {comic.rating}</span>}
       </div>
-    </Link>
-  );
-};
+    </div>
+  </Link>
+);
 
 const KomikDetail = () => {
   const { slug } = useParams();
@@ -58,9 +31,13 @@ const KomikDetail = () => {
   const [epSearch, setEpSearch] = useState('');
   const [synopsisExpanded, setSynopsisExpanded] = useState(false);
   const [rekomendasi, setRekomendasi] = useState([]);
-  const [rekomLoading, setRekomLoading] = useState(false);
   const [saved, setSaved] = useState(false);
   useEffect(() => { setSaved(isBookmarked('komik', slug)); }, [slug]);
+  usePageMeta({
+    title: detail && `Baca ${detail.title} Bahasa Indonesia`,
+    description: detail?.synopsis,
+    image: detail?.cover,
+  });
 
   useEffect(() => {
     if (!slug) return;
@@ -69,12 +46,14 @@ const KomikDetail = () => {
     const fetchDetail = async () => {
       setLoading(true);
       setError(null);
+      setDetail(null);
+      setEpSearch('');
+      setSynopsisExpanded(false);
       try {
         const res = await comicAPI.getComicDetail(slug, { signal: ctrl.signal });
         if (!cancelled) setDetail(res);
       } catch (err) {
         if (!cancelled && err?.name !== 'AbortError') {
-          devWarn('Detail error:', err);
           setError(err?.message ?? 'Gagal memuat detail komik');
         }
       } finally {
@@ -82,26 +61,15 @@ const KomikDetail = () => {
       }
     };
     fetchDetail();
-    window.scrollTo(0, 0);
     return () => { cancelled = true; ctrl.abort(); };
   }, [slug]);
 
   useEffect(() => {
     if (!detail) return;
-    let cancelled = false;
     const ctrl = new AbortController();
-    setRekomLoading(true);
-    (async () => {
-      try {
-        const res = await comicAPI.getComicRecommendations({ signal: ctrl.signal });
-        if (!cancelled) setRekomendasi(res.comics ?? []);
-      } catch (err) {
-        if (!cancelled && err?.name !== 'AbortError') devWarn('Rekom error:', err);
-      } finally {
-        if (!cancelled) setRekomLoading(false);
-      }
-    })();
-    return () => { cancelled = true; ctrl.abort(); };
+    // Optional block: stays hidden when it fails.
+    comicAPI.getComicRecommendations({ signal: ctrl.signal }).then((res) => setRekomendasi(res.items), () => {});
+    return () => ctrl.abort();
   }, [detail]);
 
   const [chaptersAsc, setChaptersAsc] = useState(false);
@@ -114,8 +82,7 @@ const KomikDetail = () => {
     if (!epSearch.trim()) return sortedChapters;
     const q = epSearch.trim().toLowerCase();
     return sortedChapters.filter((ch) => {
-      const label = extractChapterLabel(ch).toLowerCase();
-      return label.includes(q) || (ch.slug || '').toLowerCase().includes(q);
+      return ch.title.toLowerCase().includes(q) || ch.slug.toLowerCase().includes(q);
     });
   }, [sortedChapters, epSearch]);
 
@@ -161,44 +128,32 @@ const KomikDetail = () => {
         <div className="error-icon" aria-hidden="true">
           <Icon name="alert" size={28} />
         </div>
-        <h2 className="kd-error__title">Komik Tidak Ditemukan</h2>
+        <h2 className="kd-error__title">Komik tidak bisa dimuat</h2>
         <p className="error-message">{error ?? 'Komik tidak ditemukan'}</p>
-        <p className="error-hint">URL mungkin salah atau konten belum tersedia.</p>
+        <p className="error-hint">Alamat komik bisa berubah saat sumber data berganti. Coba cari judulnya.</p>
         <div className="error-actions">
-          <button type="button" className="btn btn-primary" onClick={() => navigate(-1)}>
+          <Link to={`/komik?q=${encodeURIComponent(slug.replace(/-/g, ' '))}`} className="btn btn-primary">
+            <Icon name="search" size={16} /> Cari judul ini
+          </Link>
+          <button type="button" className="btn btn-secondary" onClick={() => navigate(-1)}>
             <Icon name="arrow-left" size={16} /> Kembali
           </button>
-          <Link to="/komik" className="btn btn-secondary">Baca Komik</Link>
         </div>
       </div>
     );
   }
 
-  const title       = detail.title ?? 'Unknown Title';
-  const cover       = detail.cover ?? detail.poster ?? '';
-  const rating      = detail.rating ?? null;
-  const otherTitle  = detail.otherTitle ?? detail.other_title ?? '';
-  const status      = detail.status ?? null;
-  const type        = detail.type ?? 'Komik';
-  const country     = detail.country ?? null;
-  const author      = detail.author ?? null;
-  const artist      = detail.artist ?? null;
-  const release     = detail.release ?? null;
-  const synopsis    = detail.synopsis ?? '';
-  const series      = detail.series ?? null;
-  const reader      = detail.reader ?? null;
-  const genres      = Array.isArray(detail.genres) ? detail.genres : [];
-  const chapters    = sortedChapters;
-  const totalChaps  = chapters.length;
+  const {
+    title, cover, rating, otherTitle, status, type, author, artist, release, synopsis, series, reader, genres,
+  } = detail;
+  const chapters = sortedChapters;
+  const totalChaps = chapters.length;
 
   const firstChapterSlug = chaptersAsc ? chapters[0]?.slug : chapters[chapters.length - 1]?.slug;
   const latestChapterSlug = chaptersAsc ? chapters[chapters.length - 1]?.slug : chapters[0]?.slug;
 
-  const coverUrl = cover ? proxyImage(cover) : '';
-  const heroBg = cover ? proxyImage(cover) : '';
-
-  const isLongSynopsis = synopsis && synopsis.length > 300;
-  const showFullSynopsis = synopsisExpanded || (synopsis && !isLongSynopsis);
+  const isLongSynopsis = synopsis.length > 300;
+  const showFullSynopsis = synopsisExpanded || !isLongSynopsis;
 
   const filteredRekom = rekomendasi.filter((r) =>
     r.slug !== slug && r.title?.toLowerCase() !== title.toLowerCase()
@@ -222,18 +177,14 @@ const KomikDetail = () => {
       </nav>
 
       <div className="kd-hero">
-        {heroBg && <div className="kd-hero__bg" style={{ backgroundImage: `url("${heroBg}")` }} aria-hidden="true" />}
+        <div className="kd-hero__bg" aria-hidden="true">
+          {cover && <ComicImage src={cover} title={title} coverWidth={320} alt="" />}
+        </div>
         <div className="kd-hero__gradient" aria-hidden="true" />
         <div className="kd-hero__body">
           <div className="kd-hero__poster-wrap">
-            {coverUrl ? (
-              <img src={coverUrl} alt={`${title} poster`} className="kd-hero__poster" width={220} height={330}
-                referrerPolicy="no-referrer"
-                onError={(e) => { const f = placeholderImg(title); if (e.target.src !== f) e.target.src = f; }} />
-            ) : (
-              <div className="kd-hero__poster kd-hero__poster--empty" aria-hidden="true" />
-            )}
-            <ComicTypeBadge type={type} country={country} className="kd-hero__badge" />
+            <ComicImage src={cover} title={title} coverWidth={440} className="kd-hero__poster" width={220} height={330} loading="eager" />
+            <ComicTypeBadge type={type} className="kd-hero__badge" />
             {rating && (
               <span className="kd-hero__rating">
                 <Icon name="star" size={14} /> {rating}
@@ -259,26 +210,20 @@ const KomikDetail = () => {
 
             {genres.length > 0 && (
               <div className="kd-genres">
-                {genres.map((g) => {
-                  const genreSlug = g.slug ?? g.value ?? '';
-                  const genreTitle = g.title ?? g.name ?? g;
-                  return genreSlug ? (
-                    <Link key={genreSlug} to={`/komik/genres?genre=${genreSlug}`} className="chip kd-genre-tag">{genreTitle}</Link>
-                  ) : (
-                    <span key={genreTitle} className="chip kd-genre-tag">{genreTitle}</span>
-                  );
-                })}
+                {genres.map((g) => (
+                  <Link key={g.slug} to={`/komik/genres?genre=${g.slug}`} className="chip kd-genre-tag">{g.title}</Link>
+                ))}
               </div>
             )}
 
             <div className="kd-cta">
               {firstChapterSlug && (
-                <Link to={`/komik/read/${firstChapterSlug}`} className="btn btn-primary kd-cta__btn">
+                <Link to={`/komik/read/${firstChapterSlug}`} state={{ komikSlug: slug }} className="btn btn-primary kd-cta__btn">
                   <Icon name="book" size={16} /> Baca dari Awal
                 </Link>
               )}
               {latestChapterSlug && latestChapterSlug !== firstChapterSlug && (
-                <Link to={`/komik/read/${latestChapterSlug}`} className="btn btn-secondary kd-cta__btn">
+                <Link to={`/komik/read/${latestChapterSlug}`} state={{ komikSlug: slug }} className="btn btn-secondary kd-cta__btn">
                   Baca Terbaru
                 </Link>
               )}
@@ -291,7 +236,7 @@ const KomikDetail = () => {
                 <Icon name={saved ? 'bookmark-filled' : 'bookmark'} size={16} /> {saved ? 'Tersimpan' : 'Bookmark'}
               </button>
               {lastRead?.chapterSlug && lastRead.chapterSlug !== firstChapterSlug && lastRead.chapterSlug !== latestChapterSlug && (
-                <Link to={`/komik/read/${lastRead.chapterSlug}`} className="btn btn-secondary kd-cta__btn" style={{ borderColor: 'var(--accent)' }}>
+                <Link to={`/komik/read/${lastRead.chapterSlug}`} state={{ komikSlug: slug }} className="btn btn-secondary kd-cta__btn" style={{ borderColor: 'var(--accent)' }}>
                   <Icon name="book" size={16} /> Lanjut {parseChapterNum(lastRead.chapterSlug) ? `Chapter ${parseChapterNum(lastRead.chapterSlug)}` : 'Chapter'}
                 </Link>
               )}
@@ -348,15 +293,13 @@ const KomikDetail = () => {
         ) : (
           <ul className="kd-ch-grid">
             {filteredChapters.map((ch, idx) => {
-              const label = extractChapterLabel(ch);
-              const num = parseChapterNum(ch.slug);
               const isNew = idx < 3 && !chaptersAsc;
               const isLastRead = lastRead?.chapterSlug === ch.slug;
               return (
                 <li key={ch.slug ?? idx} className="kd-ch-item">
-                  <Link to={`/komik/read/${ch.slug}`} className={`kd-ch-btn${isLastRead ? ' kd-ch-btn--active' : ''}`} style={isLastRead ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' } : undefined}>
-                    {num && <span className="kd-ch-btn__num num">{num}</span>}
-                    <span className="kd-ch-btn__title">{label}</span>
+                  <Link to={`/komik/read/${ch.slug}`} state={{ komikSlug: slug }} className={`kd-ch-btn${isLastRead ? ' kd-ch-btn--active' : ''}`} style={isLastRead ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' } : undefined}>
+                    {ch.number && <span className="kd-ch-btn__num num">{ch.number}</span>}
+                    <span className="kd-ch-btn__title">{ch.title}</span>
                     {isNew && <span className="kd-ch-btn__new chip chip--accent">baru</span>}
                     {ch.date && <span className="kd-ch-btn__date">{ch.date}</span>}
                   </Link>
@@ -370,15 +313,11 @@ const KomikDetail = () => {
       {filteredRekom.length > 0 && (
         <section className="kd-rekom">
           <h2 className="kd-section-title"><Icon name="sparkle" size={20} /> Rekomendasi Lainnya</h2>
-          {rekomLoading ? (
-            <div className="kd-rekom__loading">Memuat rekomendasi…</div>
-          ) : (
-            <div className="kd-rekom__grid">
-              {filteredRekom.slice(0, 12).map((comic) => (
-                <RekomCard key={comic.slug} comic={comic} />
-              ))}
-            </div>
-          )}
+          <div className="kd-rekom__grid">
+            {filteredRekom.slice(0, 12).map((comic) => (
+              <RekomCard key={comic.slug} comic={comic} />
+            ))}
+          </div>
         </section>
       )}
     </div>

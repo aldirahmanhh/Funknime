@@ -1,4 +1,4 @@
-import { createHistoryStore, formatTime, isJunkHistoryEntry } from './historyFactory';
+import { createHistoryStore, formatTime, isJunkHistoryEntry } from './historyFactory.js';
 
 const store = createHistoryStore('mrfunk_donghua_history', 100, { idField: 'episodeId' });
 

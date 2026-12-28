@@ -3,32 +3,35 @@ import { animeAPI } from '../services/api';
 import { SkeletonAnimeGrid } from './Skeleton';
 import AnimeCard from './AnimeCard';
 import ErrorPage from './ErrorPage';
+import { mergeAnimeLists, providerHintOf } from '../utils/animeUtils';
 import './Schedule.css';
 
 const DAY_ORDER = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 
-const normalizeKey = (item) =>
-  (item.title || item.name || '').toString().toLowerCase().replace(/\s+/g, ' ').trim();
+// Samehadaku spells Friday "Jumaat".
+const dayName = (day) => (day === 'Jumaat' ? 'Jumat' : day);
 
-const mergeScheduleLists = (list1, list2) => {
-  const map = new Map();
-
-  list1.forEach((a) => {
-    const key = normalizeKey(a);
-    map.set(key, { ...a, providers: ['otakudesu'], provider: 'otakudesu' });
+const groupByDay = (days) => {
+  const byDay = new Map();
+  (Array.isArray(days) ? days : []).forEach((d) => {
+    if (d?.day) byDay.set(dayName(d.day), d.anime_list ?? d.animeList ?? []);
   });
+  return byDay;
+};
 
-  list2.forEach((a) => {
-    const key = normalizeKey(a);
-    const existing = map.get(key);
-    if (existing) {
-      map.set(key, { ...existing, providers: ['otakudesu', 'samehadaku'] });
-    } else {
-      map.set(key, { ...a, providers: ['samehadaku'], provider: 'samehadaku' });
-    }
-  });
-
-  return Array.from(map.values());
+const mergeSchedules = (otakudesu, samehadaku) => {
+  const primary = groupByDay(otakudesu?.data);
+  const secondary = groupByDay(samehadaku?.data?.days);
+  const names = new Set([...DAY_ORDER, ...primary.keys(), ...secondary.keys()]);
+  return [...names]
+    .map((day) => ({
+      day,
+      animeList: mergeAnimeLists(
+        (primary.get(day) ?? []).map((a) => ({ ...a, animeId: a.animeId ?? a.slug })),
+        secondary.get(day) ?? [],
+      ),
+    }))
+    .filter((d) => d.animeList.length > 0);
 };
 
 const Schedule = () => {
@@ -44,37 +47,12 @@ const Schedule = () => {
   useEffect(() => {
     const fetchSchedule = async () => {
       try {
-        const [otakRes, sameRes] = await Promise.all([
-          animeAPI.getSchedule().catch(() => null),
-          animeAPI.getScheduleSamehadaku().catch(() => null),
+        const [otakudesu, samehadaku] = await Promise.allSettled([
+          animeAPI.getSchedule(),
+          animeAPI.getScheduleSamehadaku(),
         ]);
-
-        const otakDays = Array.isArray(otakRes?.data) ? otakRes.data : [];
-        const sameDays = Array.isArray(sameRes?.data?.schedule) ? sameRes.data.schedule : [];
-
-        const dayMap = new Map();
-
-        const processDay = (dayItem, provider) => {
-          const dayName = dayItem.day;
-          const list = dayItem.anime_list ?? dayItem.animeList ?? dayItem.list ?? [];
-          if (!dayName) return;
-          if (!dayMap.has(dayName)) dayMap.set(dayName, []);
-          const merged = mergeScheduleLists(dayMap.get(dayName), list.map(a => ({ ...a, provider })));
-          dayMap.set(dayName, merged);
-        };
-
-        otakDays.forEach(d => processDay(d, 'otakudesu'));
-        sameDays.forEach(d => processDay(d, 'samehadaku'));
-
-        const mergedDays = DAY_ORDER
-          .filter(d => dayMap.has(d))
-          .map(day => ({ day, animeList: dayMap.get(day) }));
-
-        // Also include any days not in DAY_ORDER
-        dayMap.forEach((list, day) => {
-          if (!DAY_ORDER.includes(day)) mergedDays.push({ day, animeList: list });
-        });
-
+        if (otakudesu.status === 'rejected' && samehadaku.status === 'rejected') throw otakudesu.reason;
+        const mergedDays = mergeSchedules(otakudesu.value, samehadaku.value);
         setScheduleData({ data: mergedDays });
 
         // Default active = today if present, else first day
@@ -88,11 +66,11 @@ const Schedule = () => {
       }
     };
     fetchSchedule();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [todayName]);
 
-  const scrollToDay = (dayName) => {
-    setActiveDay(dayName);
-    const el = dayRefs.current[dayName];
+  const scrollToDay = (day) => {
+    setActiveDay(day);
+    const el = dayRefs.current[day];
     if (el) {
       const offset = 80; // account for sticky tabs height
       const top = el.getBoundingClientRect().top + window.scrollY - offset;
@@ -100,7 +78,7 @@ const Schedule = () => {
     }
     // scroll tab into view
     if (tabsRef.current) {
-      const btn = tabsRef.current.querySelector(`[data-day="${dayName}"]`);
+      const btn = tabsRef.current.querySelector(`[data-day="${day}"]`);
       btn?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
     }
   };
@@ -175,36 +153,30 @@ const Schedule = () => {
       )}
 
       {days.length > 0 ? (
-        days.map((dayItem, idx) => {
-          const dayName = dayItem.day ?? `Day ${idx + 1}`;
-          const list = dayItem.animeList ?? dayItem.anime_list ?? dayItem.anime ?? [];
-          const isToday = dayName === todayName;
+        days.map((dayItem) => {
+          const { day, animeList: list } = dayItem;
+          const isToday = day === todayName;
           return (
             <section
-              key={`${dayName}-${idx}`}
+              key={day}
               className="schedule-day-section section"
-              ref={el => { dayRefs.current[dayName] = el; }}
+              ref={el => { dayRefs.current[day] = el; }}
             >
               <div className="section-header schedule-section-header">
                 <h2 className="section-title">
                   {isToday && <span className="text-eyebrow" style={{ color: 'var(--accent-text)', marginRight: 'var(--space-2)' }}>Hari ini</span>}
-                  {dayName}
+                  {day}
                 </h2>
                 <span className="num" style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-sm)' }}>{list.length} anime</span>
               </div>
               <div className="anime-grid">
                 {list.map((anime, i) => {
-                  const providers = anime.providers || [anime.provider];
-                  const hasOtak = providers.includes('otakudesu');
-                  const hasSame = providers.includes('samehadaku');
-                  const providerHint = hasOtak && hasSame ? 'Otakudesu & Samehadaku' : (hasSame ? 'Samehadaku' : 'Otakudesu');
-
                   return (
                     <AnimeCard
                       key={anime.animeId ?? anime.slug ?? i}
-                      anime={{ ...anime, animeId: anime.animeId ?? anime.slug, provider: anime.provider ?? 'otakudesu' }}
+                      anime={anime}
                       index={i}
-                      providerHint={providerHint}
+                      providerHint={providerHintOf(anime)}
                     />
                   );
                 })}

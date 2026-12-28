@@ -8,13 +8,15 @@ import { normalizeKey } from '../utils/animeUtils';
 import { createPlayer } from '@videojs/react';
 import { VideoSkin, Video, videoFeatures } from '@videojs/react/video';
 import '@videojs/react/video/skin.css';
+import { parseEpisodeNumber, episodeNumberOf, stripEpisodeSuffix } from '../utils/episode';
+import { usePageMeta } from '../hooks/usePageMeta';
+import NextEpisodeOverlay from './NextEpisodeOverlay';
 import WatchLoading from './WatchLoading';
 import EmbedPlayer from './EmbedPlayer';
 import Icon from './Icon';
 
 const isDev = typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.DEV;
 const devWarn = (...args) => { if (isDev) console.warn(...args); };
-const devLog = (...args) => { if (isDev) console.log(...args); };
 const Player = createPlayer({ features: videoFeatures });
 
 // Streaming URLs from the API (desustream, vidhide, filedon, ...) are HTML
@@ -26,8 +28,8 @@ const Player = createPlayer({ features: videoFeatures });
 // untuk iframe lintas domain, jadi diproksi lewat /api/desustream-page
 // (same-origin, header pemblokir dibuang) supaya main di dalam player kita
 // dengan IP penonton sendiri.
-const toProxiedDesustreamUrl = (url) =>
-  `/api/desustream-page?url=${encodeURIComponent(url)}`;
+const toProxiedDesustreamUrl = (url, startAt = 0) =>
+  `/api/desustream-page?url=${encodeURIComponent(url)}${startAt > 5 ? `&t=${Math.floor(startAt)}` : ''}`;
 const isDirectVideoUrl = (url) => {
   if (!url || typeof url !== 'string') return false;
   if (url.startsWith('blob:')) return true;
@@ -116,19 +118,7 @@ const ANIME_PROVIDERS = [
   { id: 'otakudesu', label: 'Otakudesu' },
   { id: 'samehadaku', label: 'Samehadaku' },
   { id: 'stream', label: 'Stream' },
-  { id: 'donghua', label: 'Donghua' },
 ];
-
-const parseEpisodeNumber = (title) => {
-  if (typeof title === 'number') return title;
-  // Strict: "Episode 12" / "Ep 12" / "Eps.12". NEVER loose first-digits.
-  // anime names like "Lv999", "Kaiju No. 8", "Season 1" would poison it.
-  const m = String(title || '').match(/e?p(?:isode)?s?\.?\s*(\d+)/i);
-  return m ? parseInt(m[1], 10) : null;
-};
-
-const stripEpisodeSuffix = (title) =>
-  String(title || '').replace(/\s*episode\s+\d+.*$/i, '').trim();
 
 const TITLE_STOPWORDS = new Set(['sub', 'indo', 'subtitle', 'indonesia', 'tv']);
 const titleTokens = (s) =>
@@ -164,29 +154,24 @@ const Watch = () => {
   const providerHint = String(searchParams.get('provider') || '').toLowerCase();
   const [needsPick, setNeedsPick] = useState(false);
   const [providerError, setProviderError] = useState(null);
-  const videoElRef = useRef(null);
+  const [videoEl, setVideoEl] = useState(null);
+  const [ended, setEnded] = useState(false);
   const isDonghuaRef = useRef(false);
-  const saveTimerRef = useRef(null);
+  // Bumped by every new playback request; answers from older ones are dropped.
+  const requestSeq = useRef(0);
   const resolvedRef = useRef(null);
   const deadHandledRef = useRef(null);
 
-  const saveProgress = useCallback(() => {
-    if (!episodeId) return;
-    const vid = videoElRef.current;
-    if (vid && vid.currentTime > 5) {
-      if (isDonghuaRef.current) updateDonghuaProgress(episodeId, vid.currentTime, vid.duration);
-      else updateWatchProgress(episodeId, vid.currentTime, vid.duration);
-    }
+  const saveProgress = useCallback((time, duration) => {
+    if (!(time > 5)) return;
+    if (isDonghuaRef.current) updateDonghuaProgress(episodeId, time, duration);
+    else updateWatchProgress(episodeId, time, duration);
   }, [episodeId]);
 
-  useEffect(() => {
-    const onUnload = () => saveProgress();
-    window.addEventListener('beforeunload', onUnload);
-    return () => {
-      window.removeEventListener('beforeunload', onUnload);
-      saveProgress();
-    };
-  }, [saveProgress]);
+  const savedProgress = useCallback(
+    () => (isDonghuaRef.current ? getDonghuaProgress(episodeId) : getWatchProgress(episodeId)),
+    [episodeId],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -208,6 +193,8 @@ const Watch = () => {
     setLoading(true);
     setVideoFailed(false);
     setSwitching(false);
+    setEnded(false);
+    requestSeq.current++;
 
     const fetchEpisodeData = async () => {
       try {
@@ -262,6 +249,7 @@ const Watch = () => {
         }
         if (cancelled) return;
         if (!data) throw new Error(lastError?.message || 'Episode tidak ditemukan.');
+        isDonghuaRef.current = usedProvider === 'donghua';
 
         if (usedProvider === 'donghua' && data.streaming) {
           if (cancelled) return;
@@ -278,10 +266,10 @@ const Watch = () => {
           // Embed utama terblokir (odstream/ondesuhd/updesu): mainkan lewat
           // proksi halaman same-origin agar tetap di dalam player.
           const dBlockedMain = dMainUrl && isBlockedEmbedUrl(dMainUrl);
-          const dPlayUrl = dBlockedMain ? toProxiedDesustreamUrl(dMainUrl) : dMainUrl || '';
+          const dPlayUrl = dBlockedMain ? toProxiedDesustreamUrl(dMainUrl, savedProgress()) : dMainUrl || '';
           const dNeedsPick = !dPlayUrl;
           const dd = {
-            episode: data.episode,
+            title: data.episode,
             defaultStreamingUrl: dPlayUrl,
             server: { qualities: [{ title: 'Streaming', serverList: dList }] },
             navigation: data.navigation, donghua_details: data.donghua_details,
@@ -295,7 +283,6 @@ const Watch = () => {
             const entry = { animeId: data.donghua_details.slug, episodeId, animeTitle: data.donghua_details.title, episodeTitle: data.episode, poster: data.donghua_details.poster, provider: 'donghua' };
             // Never persist scraped non-episode posts (shortlink tutorials, etc.)
             if (!isJunkHistoryEntry(entry)) addDonghuaHistory(entry);
-            isDonghuaRef.current = true;
           }
           setActiveProvider('donghua');
           resolvedRef.current = { episodeId, provider: 'donghua' };
@@ -334,7 +321,7 @@ const Watch = () => {
             throw new Error('Server streaming tidak tersedia untuk episode ini. Coba episode lain.');
           }
           if (cancelled) return;
-          const proxyUrl = toProxiedDesustreamUrl(defaultUrl);
+          const proxyUrl = toProxiedDesustreamUrl(defaultUrl, savedProgress());
           const flat = qualities.flatMap((q) => q.serverList || []);
           setSelectedQuality(flat.length ? qualities[0]?.title || 'Streaming' : 'Streaming');
           setSelectedServer({ title: 'Otomatis', url: proxyUrl, proxied: true, provider: usedProvider });
@@ -374,7 +361,6 @@ const Watch = () => {
             // Ignore detail errors (e.g. cross-provider IDs)
           }
         }
-        isDonghuaRef.current = false;
         setActiveProvider(usedProvider || 'otakudesu');
         resolvedRef.current = { episodeId, provider: usedProvider || 'otakudesu' };
         const animeEntry = {
@@ -401,44 +387,33 @@ const Watch = () => {
 
   const retryCountRef = useRef(0);
 
+  // Listeners follow the mounted <video> element, not the URL: the element
+  // appears only after loading ends, later than the URL is known.
   useEffect(() => {
-    const vid = videoElRef.current;
-    if (!vid) return;
+    const vid = videoEl;
+    if (!vid) return undefined;
     retryCountRef.current = 0;
-
-    const doSave = (t, d) => {
-      if (isDonghuaRef.current) updateDonghuaProgress(episodeId, t, d);
-      else updateWatchProgress(episodeId, t, d);
-    };
-    const savedTime = isDonghuaRef.current ? getDonghuaProgress(episodeId) : getWatchProgress(episodeId);
+    const startAt = savedProgress();
+    const save = () => saveProgress(vid.currentTime, vid.duration);
 
     const onLoaded = () => {
-      if (savedTime > 5) vid.currentTime = savedTime;
+      // A finished episode starts over instead of ending again immediately.
+      if (startAt > 5 && vid.currentTime < 1 && !(startAt > vid.duration - 10)) vid.currentTime = startAt;
       setSwitching(false);
       retryCountRef.current = 0;
     };
-    const onPause = () => {
-      if (vid.currentTime > 5) doSave(vid.currentTime, vid.duration);
-    };
-    const onPlay = () => {
-      if (!saveTimerRef.current) {
-        saveTimerRef.current = setInterval(() => {
-          if (vid.currentTime > 5) doSave(vid.currentTime, vid.duration);
-        }, 5000);
-      }
-    };
-    const onEnded = () => {
-      if (vid.currentTime > 5) doSave(vid.currentTime, vid.duration);
-    };
+    const saveTimer = setInterval(() => { if (!vid.paused) save(); }, 5000);
+    const onEnded = () => { save(); setEnded(true); };
 
+    let retryTimer = null;
     const onError = () => {
       const lastPos = vid.currentTime || 0;
       devWarn(`[Watch] Video error at ${lastPos}s, retry #${retryCountRef.current + 1}`);
 
       if (retryCountRef.current < 3) {
         retryCountRef.current++;
-        if (lastPos > 5) doSave(lastPos, vid.duration);
-        setTimeout(() => {
+        saveProgress(lastPos, vid.duration);
+        retryTimer = setTimeout(() => {
           try {
             vid.load();
             vid.addEventListener('loadeddata', () => {
@@ -452,11 +427,13 @@ const Watch = () => {
       } else {
         devWarn('[Watch] Max retries reached, falling back to iframe');
         setVideoFailed(true);
+        setSwitching(false);
       }
     };
 
     let stallTimer = null;
     const onStalled = () => {
+      clearTimeout(stallTimer);
       stallTimer = setTimeout(() => {
         if (vid.readyState < 3 && !vid.paused) {
           devWarn('[Watch] Video stalled, attempting recovery');
@@ -469,30 +446,23 @@ const Watch = () => {
         }
       }, 8000);
     };
-    const onPlaying = () => {
-      if (stallTimer) { clearTimeout(stallTimer); stallTimer = null; }
-    };
+    const onPlaying = () => clearTimeout(stallTimer);
 
-    vid.addEventListener('loadeddata', onLoaded);
-    vid.addEventListener('pause', onPause);
-    vid.addEventListener('play', onPlay);
-    vid.addEventListener('ended', onEnded);
-    vid.addEventListener('error', onError);
-    vid.addEventListener('stalled', onStalled);
-    vid.addEventListener('playing', onPlaying);
+    const events = {
+      loadeddata: onLoaded, pause: save, ended: onEnded, error: onError, stalled: onStalled, playing: onPlaying,
+    };
+    Object.entries(events).forEach(([name, fn]) => vid.addEventListener(name, fn));
+    window.addEventListener('pagehide', save);
 
     return () => {
-      vid.removeEventListener('loadeddata', onLoaded);
-      vid.removeEventListener('pause', onPause);
-      vid.removeEventListener('play', onPlay);
-      vid.removeEventListener('ended', onEnded);
-      vid.removeEventListener('error', onError);
-      vid.removeEventListener('stalled', onStalled);
-      vid.removeEventListener('playing', onPlaying);
-      if (saveTimerRef.current) { clearInterval(saveTimerRef.current); saveTimerRef.current = null; }
-      if (stallTimer) clearTimeout(stallTimer);
+      save();
+      Object.entries(events).forEach(([name, fn]) => vid.removeEventListener(name, fn));
+      window.removeEventListener('pagehide', save);
+      clearInterval(saveTimer);
+      clearTimeout(stallTimer);
+      clearTimeout(retryTimer);
     };
-  }, [videoUrl, episodeId]);
+  }, [videoEl, videoUrl, saveProgress, savedProgress]);
 
   useEffect(() => {
     const onFullscreenChange = () => {
@@ -516,16 +486,6 @@ const Watch = () => {
   }, []);
 
   useEffect(() => {
-    const adP = ['doubleclick.net', 'googlesyndication.com', 'popads.net', 'popcash.net', 'adsterra.com', 'exoclick.com'];
-    const isAd = (h) => h && adP.some(d => h.toLowerCase().includes(d));
-    const block = (e) => { const l = e.target.closest('a[target="_blank"]'); if (l && isAd(l.href)) { e.preventDefault(); e.stopPropagation(); } };
-    const orig = window.open;
-    window.open = function(u) { if (u && isAd(u)) return null; return orig.apply(this, arguments); };
-    document.addEventListener('click', block, true);
-    return () => { document.removeEventListener('click', block, true); window.open = orig; };
-  }, []);
-
-  useEffect(() => {
     if (!switching) return;
     const timer = setTimeout(() => setSwitching(false), 3000);
     return () => clearTimeout(timer);
@@ -540,8 +500,8 @@ const Watch = () => {
   // player, sama seperti server lain. Tidak perlu tab baru.
   // Server yang gagal resolve TIDAK berhenti di pesan error: otomatis coba
   // server berikutnya di kualitas yang sama (rantai fallback, tanpa klik).
-  const tryResolveChain = useCallback((servers, idx, depth = 0) => {
-    if (!servers || idx < 0 || idx >= servers.length || depth > servers.length) {
+  const tryResolveChain = useCallback(function resolveFrom(servers, idx, seq) {
+    if (idx >= servers.length) {
       setProviderError('Semua server di kualitas ini gagal dimuat. Coba kualitas lain.');
       setSwitching(false);
       return;
@@ -550,8 +510,8 @@ const Watch = () => {
     setSelectedServer(server);
     setSwitchLabel(server.title || 'Server');
     animeAPI.resolveServerUrl(server.provider || activeProvider, server).then((url) => {
+      if (seq !== requestSeq.current) return;
       if (url && !isBlockedEmbedUrl(url)) {
-        setSelectedServer({ ...server, url });
         setVideoUrl(url);
         // Force iframe remount even when the URL is unchanged, so every
         // click visibly reloads the player instead of looking dead.
@@ -561,8 +521,7 @@ const Watch = () => {
       } else if (url) {
         // Embed terblokir (odstream/ondesuhd/updesu): mainkan lewat proksi
         // halaman same-origin di dalam player.
-        const proxyUrl = toProxiedDesustreamUrl(url);
-        setSelectedServer({ ...server, url: proxyUrl, proxied: true });
+        const proxyUrl = toProxiedDesustreamUrl(url, savedProgress());
         setVideoUrl(proxyUrl);
         setPlayerNonce((n) => n + 1);
         setNeedsPick(false);
@@ -572,17 +531,19 @@ const Watch = () => {
       } else {
         // Resolve kosong (serverId basi/mati): lanjut ke server berikutnya.
         devWarn(`[Watch] Server "${server.title}" kosong, coba berikutnya.`);
-        tryResolveChain(servers, idx + 1, depth + 1);
+        resolveFrom(servers, idx + 1, seq);
       }
     }).catch(() => {
+      if (seq !== requestSeq.current) return;
       devWarn(`[Watch] Server "${server.title}" error, coba berikutnya.`);
-      tryResolveChain(servers, idx + 1, depth + 1);
+      resolveFrom(servers, idx + 1, seq);
     });
-  }, [activeProvider]);
+  }, [activeProvider, savedProgress]);
 
   const handleServerSelect = (server, qualityHint) => {
-    if (!server || switching) return;
-    saveProgress();
+    if (!server) return;
+    const seq = ++requestSeq.current;
+    setEnded(false);
     setSwitching(true);
     setSwitchLabel(server.title || 'Server');
     setVideoFailed(false);
@@ -591,7 +552,7 @@ const Watch = () => {
     const servers = episodeData?.server?.qualities?.find(q => q.title === (qualityHint || selectedQuality))?.serverList || [server];
     const key = (s) => s?.serverId || s?.href || s?.url || s?.title;
     const idx = Math.max(0, servers.findIndex((s) => key(s) === key(server)));
-    tryResolveChain(servers, idx);
+    tryResolveChain(servers, idx, seq);
   };
 
   const handleQualityChange = (quality) => {
@@ -608,29 +569,24 @@ const Watch = () => {
   const handleProviderSwitch = async (target) => {
     if (!target || target === activeProvider || switching) return;
     const label = ANIME_PROVIDERS.find((p) => p.id === target)?.label || target;
-    const epNum = parseEpisodeNumber(episodeData?.title || episodeData?.episode);
+    const epNum = parseEpisodeNumber(episodeData?.title);
     if (epNum == null) {
       setProviderError('Nomor episode tidak terdeteksi, tidak bisa pindah provider.');
       return;
     }
-    const query = animeData?.title || stripEpisodeSuffix(episodeData?.title) || stripEpisodeSuffix(episodeData?.episode);
+    const query = animeData?.title || stripEpisodeSuffix(episodeData?.title);
     if (!query) {
       setProviderError('Judul anime tidak diketahui, tidak bisa pindah provider.');
       return;
     }
+    const seq = ++requestSeq.current;
     setProviderError(null);
     setSwitching(true);
     setSwitchLabel(`Mencari di ${label}...`);
     try {
       const searchItems = (prov, res) => {
-        if (prov === 'stream') {
-          if (Array.isArray(res)) return res;
-          return Array.isArray(res?.data) ? res.data : [];
-        }
-        // Donghua search returns { data: [...] } (bare array, no animeList).
-        const d = res?.data ?? res;
-        if (Array.isArray(d)) return d;
-        return d?.animeList || [];
+        if (prov === 'stream') return Array.isArray(res?.data) ? res.data : [];
+        return res?.data?.animeList || [];
       };
       const itemId = (it) => it?.slug || it?.animeId || null;
       let items = searchItems(target, await animeAPI.search(query, target));
@@ -651,63 +607,29 @@ const Watch = () => {
       const detailByProvider =
         target === 'samehadaku' ? animeAPI.getAnimeDetailSamehadaku
         : target === 'stream' ? animeAPI.getAnimeDetailStream
-        : target === 'donghua' ? animeAPI.getDonghuaDetail
         : animeAPI.getAnimeDetail;
       const detailRes = await detailByProvider(itemId(ranked[0].it));
-      const d = detailRes?.data || {};
-      // Donghua detail nests episodes under episodes_list (newest-first)
-      // with the title under `episode`; Stream uses `episodes` + eps_slug.
-      const epList = target === 'stream' ? d.episodes || [] : target === 'donghua' ? d.episodes_list || d.episodes || [] : d.episodeList || d.episodes || [];
-      const numOf = (ep) => {
-        if (typeof ep?.eps === 'number') return ep.eps;
-        const n = parseInt(ep?.eps ?? ep?.episodeNumber ?? ep?.number ?? '', 10);
-        if (!Number.isNaN(n)) return n;
-        const t = ep?.title ?? ep?.eps_title ?? ep?.episode ?? '';
-        if (typeof t === 'number') return t;
-        const s = String(t);
-        // Strict episode-pattern first ("Episode 12"); trailing number next
-        // ("Ep.12 (End)"). Loose first-digits is banned: anime names like
-        // "Season 1", "Lv999", "Kaiju No. 8" would match the wrong number and
-        // find() would land on the newest episode instead.
-        const strict = s.match(/e?p(?:isode)?s?\.?\s*(\d+)/i);
-        if (strict) return parseInt(strict[1], 10);
-        const trail = s.match(/(\d+)\D*$/);
-        if (trail) return parseInt(trail[1], 10);
-        return null;
-      };
-      const match = epList.find((ep) => numOf(ep) === epNum);
-      const newSlug = match?.episodeId || match?.eps_slug || match?.slug || null;
+      const match = (detailRes?.data?.episodeList || []).find((ep) => episodeNumberOf(ep) === epNum);
+      const newSlug = match?.episodeId || null;
       if (!newSlug) throw new Error(`Episode ${epNum} tidak ada di ${label}.`);
       // Verify before navigating: fetch the mapped episode and confirm its
       // own number matches. Guards against slug/number mismatches in API data.
       const fetchEpisodeByProvider =
         target === 'samehadaku' ? animeAPI.getEpisodeDetailSamehadaku
         : target === 'stream' ? animeAPI.getEpisodeDetailStream
-        : target === 'donghua' ? animeAPI.getDonghuaEpisode
         : animeAPI.getEpisodeDetail;
-      let epCheck = null;
-      try {
-        epCheck = await fetchEpisodeByProvider(newSlug);
-      } catch {
-        epCheck = null;
-      }
-      const checkPayload = target === 'donghua' ? epCheck || {} : epCheck?.data || epCheck || {};
-      const hasPlayable = !!(
-        checkPayload.defaultStreamingUrl || checkPayload.url ||
-        checkPayload.server || checkPayload.servers ||
-        checkPayload.stream_links?.length || checkPayload.download_links?.length ||
-        checkPayload.streaming?.servers?.length
-      );
-      if (!epCheck || !hasPlayable) {
+      const check = normalizeProviderEpisode(target, (await fetchEpisodeByProvider(newSlug).catch(() => null))?.data);
+      if (!check || !(check.defaultStreamingUrl || check.server.qualities.length > 0)) {
         throw new Error(`Episode ${epNum} tidak bisa dibuka di ${label}.`);
       }
-      const checkTitle = checkPayload.title || epCheck?.episode || '';
-      const checkNum = parseEpisodeNumber(checkTitle);
+      const checkNum = parseEpisodeNumber(check.title);
       if (checkNum != null && checkNum !== epNum) {
         throw new Error(`Episode tidak cocok di ${label} (dapat episode ${checkNum}).`);
       }
+      if (seq !== requestSeq.current) return;
       navigate(`/watch/${newSlug}?provider=${target}`, { state: { provider: target } });
     } catch (e) {
+      if (seq !== requestSeq.current) return;
       setProviderError(e?.message || `Gagal pindah ke ${label}.`);
       setSwitching(false);
     }
@@ -729,57 +651,40 @@ const Watch = () => {
   const useVideoJs = videoUrl && isDirectVideoUrl(videoUrl) && !videoFailed;
   const useIframe = videoUrl && (!isDirectVideoUrl(videoUrl) || videoFailed);
 
-  // Server identity helper lives above the early returns: the dead-source
-  // effect below needs it and hooks must never sit after a return.
   const serverIdentity = (s) => s?.serverId || s?.href || s?.url || null;
 
-  // Dead upstream source (proxy dead page postMessage): auto-advance to the
-  // next server in the current quality without requiring a click. Deduped
-  // per player instance because the dead page signals twice. If a switch is
-  // still in flight, retry shortly instead of dropping the signal — the
-  // dedupe mark is only set once the advance actually starts.
-  // No-ops until episodeData exists.
-  useEffect(() => {
-    const qualities = episodeData?.server?.qualities;
-    if (!qualities) return undefined;
-    const key = `${videoUrl}::${playerNonce}`;
-    const servers = qualities.find(q => q.title === selectedQuality)?.serverList || [];
-    const identity = (s) => serverIdentity(s) || s?.title;
-    const curKey = identity(selectedServer);
-    let attempts = 0;
-    let timer = null;
-    const advance = () => {
+  const prevSlug = episodeData?.navigation?.previous_episode?.slug ?? episodeData?.prevEpisode?.episodeId ?? null;
+  const nextSlug = episodeData?.navigation?.next_episode?.slug ?? episodeData?.nextEpisode?.episodeId ?? null;
+  // Same-episode navigation keeps the provider in the URL so the next
+  // episode replays from the same provider endpoint after refresh.
+  const watchNavTo = (slug) => `/watch/${slug}${activeProvider ? `?provider=${activeProvider}` : ''}`;
+  const nextPath = nextSlug ? watchNavTo(nextSlug) : null;
+  const playNext = useCallback(() => { if (nextPath) navigate(nextPath); }, [nextPath, navigate]);
+
+  usePageMeta({
+    title: episodeData?.title && `Nonton ${episodeData.title}`,
+    image: animeData?.poster ?? episodeData?.donghua_details?.poster,
+  });
+
+  // Messages from the proxied player (api/desustream-page.js).
+  const handlePlayerMessage = (msg) => {
+    if (msg.type === 'funknime:progress') {
+      saveProgress(Number(msg.time), Number(msg.duration));
+    } else if (msg.type === 'funknime:ended') {
+      setEnded(true);
+    } else if (msg.type === 'funknime:dead-source') {
+      // The dead page signals twice; handle each player instance once.
+      const key = `${videoUrl}::${playerNonce}`;
       if (deadHandledRef.current === key) return;
-      if (switching) {
-        if (attempts < 8) {
-          attempts++;
-          timer = setTimeout(advance, 700);
-        }
-        return;
-      }
       deadHandledRef.current = key;
       devWarn('[Watch] Dead upstream source, auto-advancing server.');
-      if (servers.length < 2) {
-        setProviderError('Sumber video ini mati. Coba kualitas lain.');
-        return;
-      }
-      const idx = servers.findIndex((s) => identity(s) === curKey);
-      const next = servers[idx + 1] || servers[(idx + 1) % servers.length];
-      if (next && identity(next) !== curKey) handleServerSelect(next, selectedQuality);
-      else setProviderError('Sumber video ini mati. Coba kualitas lain.');
-    };
-    const onMsg = (e) => {
-      if (!e || e.data?.type !== 'funknime:dead-source') return;
-      if (e.origin !== window.location.origin) return;
-      attempts = 0;
-      advance();
-    };
-    window.addEventListener('message', onMsg);
-    return () => {
-      window.removeEventListener('message', onMsg);
-      if (timer) clearTimeout(timer);
-    };
-  });
+      const servers = episodeData?.server?.qualities?.find((q) => q.title === selectedQuality)?.serverList || [];
+      const idx = servers.findIndex((s) => serverIdentity(s) === serverIdentity(selectedServer));
+      // Never wrap around: a list of dead servers would cycle forever.
+      if (servers[idx + 1]) handleServerSelect(servers[idx + 1], selectedQuality);
+      else setProviderError('Sumber video ini mati. Coba server atau kualitas lain.');
+    }
+  };
 
   if (loading) return <div className="loading-container main-container"><div className="spinner" /><p>Memuat video...</p></div>;
 
@@ -803,18 +708,13 @@ const Watch = () => {
   }
 
   const iframeSrc = useIframe ? toEmbedUrl(videoUrl) : null;
-  const backId = animeData?.slug ?? animeData?.animeId ?? animeData?.id ?? episodeData?.animeId ?? episodeData?.animeSlug;
+  const donghuaSlug = episodeData.donghua_details?.slug;
+  const backId = donghuaSlug ?? animeData?.slug ?? animeData?.animeId ?? animeData?.id ?? episodeData?.animeId ?? episodeData?.animeSlug;
   const hasBack = backId != null && String(backId).trim() !== '';
   const currentServers = episodeData?.server?.qualities?.find(q => q.title === selectedQuality)?.serverList || [];
   // Hide qualities with no servers (e.g. 360p with an empty list) so users
   // never land on a quality tab that has nothing clickable.
   const visibleQualities = (episodeData?.server?.qualities || []).filter(q => q.serverList?.length > 0);
-
-  // Same-episode navigation keeps the provider in the URL so the next
-  // episode replays from the same provider endpoint after refresh.
-  const watchNavTo = (slug) => activeProvider
-    ? { pathname: `/watch/${slug}`, search: `?provider=${activeProvider}` }
-    : `/watch/${slug}`;
 
   // Slow-embed escape hatch: the user picks the next server in the current
   // quality (explicit pick, never silent auto-play).
@@ -830,8 +730,8 @@ const Watch = () => {
     <div className="watch-page main-container">
       <div style={{ marginBottom: 'var(--space-3)' }}>
         {hasBack ? (
-          <Link to={activeProvider && activeProvider !== 'donghua' ? `/anime/${activeProvider}/${backId}` : `/anime/${backId}`} className="back-link">
-            <Icon name="arrow-left" size={16} /> {(animeData?.title || 'Anime').substring(0, 40)}
+          <Link to={donghuaSlug ? `/donghua/${backId}` : `/anime/${activeProvider}/${backId}`} className="back-link">
+            <Icon name="arrow-left" size={16} /> {(episodeData.donghua_details?.title || animeData?.title || 'Anime').substring(0, 40)}
           </Link>
         ) : (
           <button type="button" className="back-link" onClick={() => navigate(-1)}>
@@ -844,21 +744,13 @@ const Watch = () => {
 
       <div className="video-player-wrapper">
         {switching && <WatchLoading message="Mengganti server..." serverName={switchLabel} />}
+        {ended && nextPath && <NextEpisodeOverlay onNext={playNext} onCancel={() => setEnded(false)} />}
         {videoUrl ? (
           useVideoJs ? (
             <Player.Provider key={videoUrl}>
               <VideoSkin>
                 <Video
-                  ref={(el) => {
-                    videoElRef.current = el;
-                    if (el) {
-                      el.onerror = () => {
-                        devLog('[Watch] Video.js failed, falling back to iframe');
-                        setVideoFailed(true);
-                        setSwitching(false);
-                      };
-                    }
-                  }}
+                  ref={setVideoEl}
                   src={videoUrl}
                   playsInline
                   autoPlay
@@ -871,6 +763,7 @@ const Watch = () => {
               src={iframeSrc}
               title={episodeData.title}
               onLoad={() => setSwitching(false)}
+              onMessage={handlePlayerMessage}
               onTryNext={currentServers.length > 1 ? handleTryNextServer : undefined}
             />
           ) : (
@@ -892,7 +785,7 @@ const Watch = () => {
           <div className="provider-tabs" role="group" aria-label="Pilih sumber provider">
             {/* Anime episodes offer anime sources only; donghua is a
                 separate catalog and never a source for anime episodes. */}
-            {ANIME_PROVIDERS.filter((p) => p.id !== 'donghua').map((p) => (
+            {ANIME_PROVIDERS.map((p) => (
               <button
                 key={p.id}
                 type="button"
@@ -923,13 +816,13 @@ const Watch = () => {
       </div>
 
       <div className="episode-navigation">
-        {(episodeData?.navigation?.previous_episode || (episodeData?.hasPrevEpisode && !episodeData?.navigation)) && (
-          <Link to={watchNavTo(episodeData?.navigation?.previous_episode?.slug || episodeData?.prevEpisode?.episodeId || episodeId)} className="btn btn-secondary" style={{ flex: 1, textAlign: 'center' }}>
+        {prevSlug && (
+          <Link to={watchNavTo(prevSlug)} className="btn btn-secondary" style={{ flex: 1, textAlign: 'center' }}>
             <Icon name="arrow-left" size={16} /> Eps Sebelumnya
           </Link>
         )}
-        {(episodeData?.navigation?.next_episode || (episodeData?.hasNextEpisode && !episodeData?.navigation)) && (
-          <Link to={watchNavTo(episodeData?.navigation?.next_episode?.slug || episodeData?.nextEpisode?.episodeId || episodeId)} className="btn btn-primary" style={{ flex: 1, textAlign: 'center' }}>
+        {nextPath && (
+          <Link to={nextPath} className="btn btn-primary" style={{ flex: 1, textAlign: 'center' }}>
             Eps Berikutnya <Icon name="arrow-right" size={16} />
           </Link>
         )}

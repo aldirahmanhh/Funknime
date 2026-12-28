@@ -3,6 +3,8 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { getWatchHistory, clearWatchHistory, formatTime as fmtAnime } from '../utils/watchHistory';
 import { getDonghuaHistory, clearDonghuaHistory, formatTime as fmtDong } from '../utils/donghuaHistory';
 import { getKomikHistory, clearKomikHistory, parseChapterNum } from '../utils/komikHistory';
+import ComicImage from './ComicImage';
+import DonghuaPoster from './DonghuaPoster';
 import Icon from './Icon';
 import './WatchHistory.css';
 
@@ -63,12 +65,12 @@ const WatchHistory = () => {
           <Link
             key={`${item.animeId}-${item.episodeId}-${idx}`}
             to={{ pathname: `/watch/${item.episodeId}`, search: item.provider ? `?provider=${item.provider}` : '' }}
-            state={{ provider: item.provider, backAnimeId: item.animeId }}
+            state={{ provider: item.provider }}
             className="anime-card card"
           >
             <div className="card-image-wrapper">
               <span className="anime-card-badge anime-card-badge--ongoing">Lanjut</span>
-              {item.poster && <img src={item.poster} alt={item.animeTitle} className="poster" loading="lazy" decoding="async" />}
+              {item.poster && <img src={item.poster} alt={item.animeTitle} className="poster" loading="lazy" decoding="async" referrerPolicy="no-referrer" />}
               <div className="card-overlay">
                 <span className="play-icon" aria-hidden><Icon name="play" size={20} /></span>
               </div>
@@ -109,12 +111,12 @@ const WatchHistory = () => {
           <Link
             key={`${item.animeId}-${item.episodeId}-${idx}`}
             to={`/watch/${item.episodeId}?provider=donghua`}
-            state={{ provider: 'donghua', backAnimeId: item.animeId }}
+            state={{ provider: 'donghua' }}
             className="anime-card card"
           >
             <div className="card-image-wrapper">
               <span className="anime-card-badge anime-card-badge--ongoing">Donghua · Lanjut</span>
-              {item.poster && <img src={item.poster} alt={item.animeTitle} className="poster" loading="lazy" decoding="async" />}
+              <DonghuaPoster slug={item.animeId} src={item.poster} title={item.animeTitle} />
               <div className="card-overlay">
                 <span className="play-icon" aria-hidden><Icon name="play" size={20} /></span>
               </div>
@@ -157,16 +159,16 @@ const WatchHistory = () => {
           const lastPage = item.lastPageIndex !== undefined ? item.lastPageIndex + 1 : '?';
           const totalImages = item.totalImages !== undefined ? item.totalImages : '?';
           const progressText = `${lastPage}/${totalImages} hal`;
-          const scrollProgressPct = item.scrollProgress !== undefined ? `${Math.round(item.scrollProgress)}%` : '0%';
           return (
             <Link
               key={`${item.komikSlug}-${item.chapterSlug}-${idx}`}
               to={`/komik/read/${item.chapterSlug}`}
+              state={{ komikSlug: item.komikSlug }}
               className="anime-card card"
             >
               <div className="card-image-wrapper">
                 <span className="anime-card-badge anime-card-badge--ongoing">{badgeText}</span>
-                {item.poster && <img src={item.poster} alt={item.chapterTitle || item.komikTitle} className="poster" loading="lazy" decoding="async" />}
+                <ComicImage src={item.poster} title={item.komikTitle || item.chapterTitle} className="poster" />
                 <div className="card-overlay">
                   <span className="play-icon" aria-hidden><Icon name="book" size={20} /></span>
                 </div>
@@ -178,9 +180,9 @@ const WatchHistory = () => {
                 </div>
               </div>
               <div className="anime-info">
-                <h3>{item.chapterTitle || item.komikTitle}</h3>
+                <h3>{item.komikTitle || item.chapterTitle}</h3>
                 <div className="meta">
-                  <span className="episode-count">{progressText} · {scrollProgressPct}</span>
+                  <span className="episode-count">{progressText}</span>
                 </div>
               </div>
             </Link>
@@ -199,10 +201,6 @@ const WatchHistory = () => {
     const { subtitle, cta, ctaLink } = labels[tabKey] || labels.anime;
     return (
       <div className="main-container">
-        <header className="page-header">
-          <h1>Riwayat</h1>
-          <p className="subtitle">{subtitle}</p>
-        </header>
         <div className="empty-state">
           <div className="empty-state-icon"><Icon name="history" size={28} /></div>
           <p>{subtitle}</p>
@@ -226,13 +224,11 @@ const WatchHistory = () => {
             <h1>Riwayat</h1>
             <p className="subtitle">{tabSubtitles[normalizedTab]}</p>
           </header>
-          <div className="filter-tabs" role="radiogroup" aria-label="Filter riwayat">
+          <div className="filter-tabs" role="group" aria-label="Filter riwayat">
             {Object.keys(tabLabels).map((t) => (
               <button
                 key={t}
                 type="button"
-                role="radio"
-                aria-checked={normalizedTab === t}
                 aria-pressed={normalizedTab === t}
                 className={`filter-tab${normalizedTab === t ? ' filter-tab--active active' : ''}`}
                 onClick={() => handleTabChange(t)}
@@ -254,13 +250,11 @@ const WatchHistory = () => {
         <p className="subtitle">{tabSubtitles[normalizedTab]}</p>
       </header>
 
-      <div className="filter-tabs" role="radiogroup" aria-label="Filter riwayat">
+      <div className="filter-tabs" role="group" aria-label="Filter riwayat">
         {Object.keys(tabLabels).map((t) => (
           <button
             key={t}
             type="button"
-            role="radio"
-            aria-checked={normalizedTab === t}
             aria-pressed={normalizedTab === t}
             className={`filter-tab${normalizedTab === t ? ' filter-tab--active active' : ''}`}
             onClick={() => handleTabChange(t)}
@@ -284,7 +278,7 @@ const WatchHistory = () => {
         <button type="button" className="btn btn--sm btn-secondary" onClick={handleClearKomik}>
           <Icon name="close" size={14} /> Hapus Komik
         </button>
-        <button type="button" className="btn btn--sm btn-primary" onClick={handleClearAll} style={{ marginLeft: 'var(--space-2)' }}>
+        <button type="button" className="btn btn--sm btn-primary" onClick={() => { if (window.confirm('Hapus semua riwayat anime, donghua, dan komik?')) handleClearAll(); }} style={{ marginLeft: 'var(--space-2)' }}>
           <Icon name="close" size={14} /> Hapus Semua
         </button>
       </div>

@@ -121,6 +121,7 @@
 /* ========== WATCH PAGE ========== */
 .watch-page { animation: fadeIn 0.3s ease-out; }
 .back-link {
+  padding: 0; border: none; background: none; cursor: pointer;
   color: var(--text-secondary); text-decoration: none;
   font-weight: 500; font-size: var(--text-sm);
   transition: color var(--transition-fast);

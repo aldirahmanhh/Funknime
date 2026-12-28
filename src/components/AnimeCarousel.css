@@ -83,8 +83,22 @@
 .carousel-arrow--next { right: var(--space-3); }
 
 /* Dots */
+.carousel-pause {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  background: transparent;
+  border: none;
+  border-radius: 50%;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.carousel-pause:hover { color: var(--text-primary); }
 .carousel-dots {
   display: flex;
+  align-items: center;
   justify-content: center;
   gap: var(--space-2);
   padding: var(--space-3);

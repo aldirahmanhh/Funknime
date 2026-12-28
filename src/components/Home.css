@@ -17,6 +17,15 @@
   flex-direction: column;
 }
 
+.home-hero-copy .home-hero-eyebrow { align-self: flex-start; }
+
+.home-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: var(--space-4) 0;
+}
+
 .home-hero-featured {
   flex: 1 1 62%;
   min-width: 0;

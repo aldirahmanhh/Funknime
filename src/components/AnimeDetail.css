@@ -63,3 +63,29 @@
   padding: var(--space-4);
   text-align: center;
 }
+
+.batch-downloads {
+  margin-bottom: var(--space-6);
+  background: var(--surface-1);
+  border-radius: var(--radius-lg);
+}
+.batch-downloads summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  font-weight: 600;
+  cursor: pointer;
+}
+.batch-downloads__list { margin: 0; padding: 0; list-style: none; }
+.batch-downloads__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--text-sm);
+}
+.batch-downloads__quality { min-width: 140px; font-weight: 500; }
+.batch-downloads__quality small { margin-left: var(--space-2); color: var(--text-muted); }
+.batch-downloads__links { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }

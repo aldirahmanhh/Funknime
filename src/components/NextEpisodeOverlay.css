@@ -1,0 +1,15 @@
+.next-episode {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  background: rgba(10, 10, 16, 0.88);
+  text-align: center;
+}
+.next-episode__text { margin: 0; font-size: var(--text-lg); font-weight: 600; }
+.next-episode__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-3); }

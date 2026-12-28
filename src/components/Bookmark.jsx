@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { getBookmarks, removeBookmark } from '../utils/bookmarks';
+import ComicImage from './ComicImage';
+import DonghuaPoster from './DonghuaPoster';
 import Icon from './Icon';
 import './Bookmark.css';
 
@@ -49,13 +51,11 @@ const Bookmark = () => {
         <p className="subtitle">{TAB_SUBTITLES[active]}</p>
       </header>
 
-      <div className="filter-tabs" role="radiogroup" aria-label="Filter bookmark">
+      <div className="filter-tabs" role="group" aria-label="Filter bookmark">
         {Object.keys(TAB_LABELS).map((t) => (
           <button
             key={t}
             type="button"
-            role="radio"
-            aria-checked={active === t}
             aria-pressed={active === t}
             className={`filter-tab${active === t ? ' filter-tab--active active' : ''}`}
             onClick={() => handleTab(t)}
@@ -79,7 +79,11 @@ const Bookmark = () => {
             <div key={item.id} className="bookmark-card">
               <Link to={item.url || '#'} className="anime-card card" title={item.title}>
                 <div className="card-image-wrapper">
-                  {item.poster && (
+                  {active === 'komik' ? (
+                    <ComicImage src={item.poster} title={item.title} className="poster" />
+                  ) : active === 'donghua' ? (
+                    <DonghuaPoster slug={item.id} src={item.poster} title={item.title} />
+                  ) : item.poster && (
                     <img
                       src={item.poster}
                       alt={`${item.title} poster`}
