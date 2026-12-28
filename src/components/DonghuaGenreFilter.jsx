@@ -18,15 +18,12 @@ const DonghuaGenreFilter = () => {
 
   return (
     <DonghuaListPage
-      title={name}
-      subtitle="Donghua berdasarkan genre"
+      title={`Donghua ${name}`}
       fetchPage={fetchPage}
       emptyText="Tidak ada donghua di genre ini."
     >
-      <nav className="breadcrumb" aria-label="Breadcrumb">
-        <Link to="/donghua-genres">Semua genre donghua</Link>
-        <span className="breadcrumb-sep" aria-hidden="true">/</span>
-        <span className="breadcrumb-current" aria-current="page">{name}</span>
+      <nav className="filter-tabs" aria-label="Genre lain">
+        <Link to="/donghua-genres" className="filter-tab">Semua genre donghua</Link>
       </nav>
     </DonghuaListPage>
   );

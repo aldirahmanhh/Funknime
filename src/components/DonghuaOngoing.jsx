@@ -11,9 +11,7 @@ const fetchPage = async (page, options) => {
 
 const DonghuaOngoing = () => (
   <DonghuaListPage
-    title="Donghua Ongoing"
-    subtitle="Donghua yang sedang tayang"
-    status="Ongoing"
+    title="Donghua sedang tayang"
     fetchPage={fetchPage}
     emptyText="Tidak ada donghua untuk ditampilkan."
   />

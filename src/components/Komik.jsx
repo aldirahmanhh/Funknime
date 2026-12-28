@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { CATALOGUE } from '../navigation';
 import { comicAPI } from '../services/api';
 import ComicCard from './ComicCard';
 import ComicPagedGrid from './ComicPagedGrid';
-import Icon from './Icon';
-import './Komik.css';
+import Rail from './Rail';
+import SearchForm from './SearchForm';
 
 const SHELVES = [
-  { key: 'populer', title: 'Populer', icon: 'flame', load: comicAPI.getComicPopuler },
-  { key: 'top', title: 'Top Peringkat', icon: 'star', load: comicAPI.getComicTop },
-  { key: 'rekomendasi', title: 'Rekomendasi', icon: 'sparkle', load: comicAPI.getComicRecommendations },
+  { title: 'Populer', load: comicAPI.getComicPopuler },
+  { title: 'Peringkat teratas', load: comicAPI.getComicTop },
+  { title: 'Rekomendasi', load: comicAPI.getComicRecommendations },
 ];
+const BROWSE = CATALOGUE.find((g) => g.label === 'Komik').links.filter((l) => l.to !== '/komik');
 
-const Shelf = ({ title, icon, load }) => {
+const Shelf = ({ title, load }) => {
   const [comics, setComics] = useState([]);
   useEffect(() => {
     const ctrl = new AbortController();
@@ -22,41 +24,7 @@ const Shelf = ({ title, icon, load }) => {
   }, [load]);
 
   if (comics.length === 0) return null;
-  return (
-    <div className="home-rail">
-      <div className="section-header home-rail-header">
-        <h2 className="home-rail-title"><Icon name={icon} size={18} /> {title}</h2>
-      </div>
-      <div className="home-rail-scroll">
-        {comics.slice(0, 15).map((comic) => (
-          <div className="home-rail-card" key={comic.slug}><ComicCard comic={comic} /></div>
-        ))}
-      </div>
-    </div>
-  );
-};
-
-const SearchForm = ({ query, onSearch }) => {
-  const [draft, setDraft] = useState(query);
-  return (
-    <form
-      className="komik-search-form"
-      role="search"
-      onSubmit={(e) => { e.preventDefault(); onSearch(draft.trim()); }}
-    >
-      <input
-        type="search"
-        className="komik-search-input"
-        placeholder="Cari judul komik..."
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        aria-label="Cari komik"
-      />
-      <button type="submit" className="btn btn-primary komik-search-btn">
-        <Icon name="search" size={16} /> Cari
-      </button>
-    </form>
-  );
+  return <Rail title={title}>{comics.slice(0, 20).map((c) => <ComicCard key={c.slug} comic={c} />)}</Rail>;
 };
 
 const Komik = () => {
@@ -65,35 +33,21 @@ const Komik = () => {
   const searchPage = useCallback((page, options) => comicAPI.searchComics(query, { page, ...options }), [query]);
 
   return (
-    <div className="komik-page main-container">
-      <header className="page-header komik-hero">
-        <div className="komik-hero-copy">
-          <h1 className="main-title">Baca Komik</h1>
-          <p className="subtitle">
-            {query ? <>Hasil pencarian untuk &ldquo;{query}&rdquo;</> : 'Baca manga, manhwa, dan manhua favoritmu'}
-          </p>
-        </div>
-        <SearchForm key={query} query={query} onSearch={(q) => setSearchParams(q ? { q } : {})} />
-      </header>
-
+    <div className="main-container">
+      <header className="page-header"><h1>{query ? `Komik "${query}"` : 'Komik'}</h1></header>
+      <SearchForm key={query} query={query} onSearch={(q) => setSearchParams(q ? { q } : {})} placeholder="Judul komik" />
       {query ? (
         <ComicPagedGrid fetchPage={searchPage} emptyText={`Tidak ada komik yang cocok dengan "${query}".`} />
       ) : (
         <>
-          <nav className="home-category-links komik-browse" aria-label="Jelajahi komik">
-            <Link to="/komik/genres" className="home-category-link"><Icon name="layers" size={14} /> Genre</Link>
-            <Link to="/komik/berwarna" className="home-category-link"><Icon name="sparkle" size={14} /> Berwarna</Link>
-            <Link to="/komik/type/manga" className="home-category-link">Manga</Link>
-            <Link to="/komik/type/manhwa" className="home-category-link">Manhwa</Link>
-            <Link to="/komik/type/manhua" className="home-category-link">Manhua</Link>
+          <nav className="filter-tabs" aria-label="Jelajahi komik">
+            {BROWSE.map((l) => <Link key={l.to} to={l.to} className="filter-tab">{l.label}</Link>)}
           </nav>
-          <div className="komik-shelves">
-            {SHELVES.map(({ key, ...shelf }) => <Shelf key={key} {...shelf} />)}
-            <section aria-labelledby="komik-terbaru">
-              <h2 id="komik-terbaru" className="home-rail-title komik-latest-title">Terbaru</h2>
-              <ComicPagedGrid fetchPage={comicAPI.getComicTerbaru} emptyText="Belum ada komik terbaru." />
-            </section>
-          </div>
+          {SHELVES.map((shelf) => <Shelf key={shelf.title} {...shelf} />)}
+          <section aria-labelledby="komik-terbaru">
+            <h2 id="komik-terbaru" className="section-title section-header">Terbaru</h2>
+            <ComicPagedGrid fetchPage={comicAPI.getComicTerbaru} emptyText="Belum ada komik terbaru." />
+          </section>
         </>
       )}
     </div>

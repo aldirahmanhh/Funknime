@@ -3,13 +3,13 @@ import { Link } from 'react-router-dom';
 import AnimeCard from './AnimeCard';
 import ErrorPage from './ErrorPage';
 import Pagination from './Pagination';
-import { SkeletonAnimeGrid } from './Skeleton';
+import SkeletonGrid from './Skeleton';
 
 /**
  * One page of donghua at a time. `fetchPage(page, { signal })` must be stable
  * and resolve to { items, hasMore }; a new identity restarts at page 1.
  */
-const DonghuaListPage = ({ title, subtitle, status, fetchPage, emptyText, children }) => {
+const DonghuaListPage = ({ title, fetchPage, emptyText, children }) => {
   const [request, setRequest] = useState({ fetchPage, page: 1, attempt: 0 });
   const [result, setResult] = useState(null);
   const active = request.fetchPage === fetchPage ? request : { fetchPage, page: 1, attempt: 0 };
@@ -35,34 +35,23 @@ const DonghuaListPage = ({ title, subtitle, status, fetchPage, emptyText, childr
 
   return (
     <div className="main-container">
-      <header className="page-header">
-        <h1 className="main-title">{title}</h1>
-        <p className="subtitle">{subtitle}</p>
-      </header>
+      <header className="page-header"><h1>{title}</h1></header>
       {children}
 
-      {loading ? <SkeletonAnimeGrid count={12} /> : current.error ? (
+      {loading ? <SkeletonGrid /> : current.error ? (
         <ErrorPage
-          title="Gagal memuat donghua"
+          title="Donghua gagal dimuat"
           message={current.error}
           onRetry={() => setRequest({ fetchPage, page, attempt: attempt + 1 })}
         />
       ) : items.length === 0 ? (
         <div className="empty-state">
           <p>{emptyText}</p>
-          <Link to="/donghua-ongoing" className="btn btn-secondary">Lihat donghua terbaru</Link>
+          <Link to="/donghua-ongoing" className="btn">Lihat donghua terbaru</Link>
         </div>
       ) : (
         <div className="anime-grid">
-          {items.map((item, idx) => (
-            <AnimeCard
-              key={item.slug || idx}
-              anime={{ ...item, animeId: item.slug, episodes: item.current_episode ?? item.episodes, provider: 'donghua' }}
-              index={idx}
-              statusOverride={status}
-              providerHint="Donghua"
-            />
-          ))}
+          {items.map((item) => <AnimeCard key={item.slug} anime={{ ...item, provider: 'donghua' }} />)}
         </div>
       )}
 

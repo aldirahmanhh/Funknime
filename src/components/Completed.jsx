@@ -9,14 +9,7 @@ const Completed = () => {
     () => createMergedPager([animeAPI.getCompleted, animeAPI.getCompletedSamehadaku], mergeAnimeLists),
     [],
   );
-  return (
-    <AnimeListPage
-      title="Anime Selesai"
-      subtitle="Anime yang sudah tamat dari Otakudesu &amp; Samehadaku."
-      status="Completed"
-      fetchPage={fetchPage}
-    />
-  );
+  return <AnimeListPage title="Anime sudah tamat" fetchPage={fetchPage} />;
 };
 
 export default Completed;

@@ -147,6 +147,24 @@ const renderDeadSourceHtml = () =>
 </body>
 </html>`;
 
+// Lets the watch page seek and pause this player, and forwards its shortcuts
+// while the focus is in here. Only the embedding page is obeyed.
+const REMOTE_CONTROL = `function remoteControl(getVideo) {
+  addEventListener('message', function (e) {
+    var v = getVideo(), cmd = e.data;
+    if (e.source !== parent || !v || !cmd || cmd.type !== 'funknime:command') return;
+    if (cmd.action === 'seek' && isFinite(cmd.by)) {
+      v.currentTime = Math.max(0, Math.min(v.currentTime + cmd.by, v.duration || Infinity));
+    } else if (cmd.action === 'toggle') {
+      if (v.paused) v.play().catch(function () {}); else v.pause();
+    }
+  });
+  addEventListener('keydown', function (e) {
+    if (e.ctrlKey || e.metaKey || e.altKey || !/^[npto]$/i.test(e.key)) return;
+    parent.postMessage({ type: 'funknime:key', key: e.key }, location.origin);
+  });
+}`;
+
 const renderVideoPlayerHtml = (videoUrl) => {
   const safeUrl = videoUrl.replace(/"/g, '&quot;');
   return `<!DOCTYPE html>
@@ -240,6 +258,7 @@ const renderVideoPlayerHtml = (videoUrl) => {
   <button id="bigplay" aria-label="Putar video"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
   <button id="unmute">Aktifkan suara</button>
   <script>
+    ${REMOTE_CONTROL}
     (function() {
       var v = document.getElementById('player');
       var boot = document.getElementById('boot');
@@ -335,7 +354,9 @@ const renderVideoPlayerHtml = (videoUrl) => {
       };
       v.addEventListener('canplay', ready);
       v.addEventListener('loadedmetadata', ready);
+      remoteControl(function() { return v; });
       v.addEventListener('loadedmetadata', function() {
+        tell('funknime:ready');
         if (startAt > 5 && !(startAt > v.duration - 10)) v.currentTime = startAt;
       });
       v.addEventListener('timeupdate', function() { report(false); });
@@ -423,9 +444,11 @@ const absolutizeAssets = (html, baseDir) => {
 // The upstream page knows nothing about our player protocol. Media events do
 // not bubble but can be captured, which covers any player built on <video>.
 const DEAD_GRACE_MS = 6000;
-const mediaBridge = `<script>(function(){
+const mediaBridge = `<script>${REMOTE_CONTROL}
+(function(){
   var startAt = Number(new URLSearchParams(location.search).get('t')) || 0;
-  var last = 0, started = false, timer = null;
+  var last = 0, started = false, timer = null, video = null;
+  remoteControl(function () { return video; });
   function tell(type, v) {
     parent.postMessage({ type: type, time: v ? v.currentTime : 0, duration: v ? v.duration || 0 : 0 }, location.origin);
   }
@@ -435,6 +458,8 @@ const mediaBridge = `<script>(function(){
   function progress(v) { if (v.currentTime > 5) { last = Date.now(); tell('funknime:progress', v); } }
   on('loadedmetadata', function (v) {
     started = true;
+    video = v;
+    tell('funknime:ready');
     if (startAt > 5 && startAt < v.duration - 10) v.currentTime = startAt;
     startAt = 0;
   });

@@ -4,7 +4,9 @@ import { comicAPI } from '../services/api';
 import { useImageFallback } from '../hooks/useImageFallback';
 import { usePageMeta } from '../hooks/usePageMeta';
 import { comicImageSources } from '../utils/comicImage';
-import { getKomikLastRead, parseChapterNum, saveReadingPosition } from '../utils/komikHistory';
+import { komikHistory, parseChapterNum, saveReadingPosition } from '../utils/komikHistory';
+import { markStarted } from '../utils/myList';
+import { recordOpen } from '../utils/stats';
 import Icon from './Icon';
 import './KomikReader.css';
 
@@ -21,7 +23,7 @@ const ReaderImage = ({ src, page, className, loading }) => {
     return (
       <div className="kr-page-error" role="alert">
         <p>Halaman {page + 1} gagal dimuat.</p>
-        <button type="button" className="btn btn-secondary btn--sm" onClick={image.retry}>
+        <button type="button" className="btn btn--sm" onClick={image.retry}>
           <Icon name="refresh" size={14} /> Coba lagi
         </button>
       </div>
@@ -118,19 +120,21 @@ const Chapter = ({ chapterSlug, komikSlug, chapter, komik }) => {
   const { images, navigation } = chapter;
   const [mode, setMode] = useState(readMode);
   const [page, setPage] = useState(() => {
-    const saved = getKomikLastRead(komikSlug);
+    const saved = komikHistory.find(komikSlug);
     return saved?.chapterSlug === chapterSlug ? Math.min(saved.lastPageIndex ?? 0, images.length - 1) : 0;
   });
 
   const chapterTitle = chapter.title || chapterSlug;
   const komikTitle = komik?.title || chapterTitle.replace(/\s*chapter\s.*$/i, '');
   const poster = komik?.cover;
-  const number = parseChapterNum(chapterSlug) ?? '?';
+  const number = parseChapterNum(chapterSlug)?.replace('-', '.') ?? '?';
   usePageMeta({ title: `Baca ${chapterTitle} Bahasa Indonesia`, image: poster });
 
   useEffect(() => {
-    saveReadingPosition({ komikSlug, chapterSlug, chapterTitle, page, totalImages: images.length, komikTitle, poster });
-  }, [komikSlug, chapterSlug, chapterTitle, page, images.length, komikTitle, poster]);
+    saveReadingPosition({
+      komikSlug, chapterSlug, chapterTitle, nextChapterSlug: navigation.next, page, totalImages: images.length, komikTitle, poster,
+    });
+  }, [komikSlug, chapterSlug, chapterTitle, navigation.next, page, images.length, komikTitle, poster]);
 
   const changeMode = (next) => {
     setMode(next);
@@ -147,13 +151,9 @@ const Chapter = ({ chapterSlug, komikSlug, chapter, komik }) => {
   return (
     <div className="kr">
       <header className="kr-topbar">
-        <nav className="kr-topbar__breadcrumb" aria-label="Breadcrumb">
-          <Link to="/komik">Komik</Link>
-          <span aria-hidden="true">&rsaquo;</span>
-          <Link to={`/komik/${komikSlug}`} className="kr-topbar__current">{komikTitle}</Link>
-        </nav>
         <div className="kr-topbar__info">
-          <h1 className="kr-topbar__title">Chapter {number}</h1>
+          <Link to={`/komik/${komikSlug}`} className="icon-btn" aria-label={`Kembali ke ${komikTitle}`}><Icon name="arrow-left" /></Link>
+          <h1 className="kr-topbar__title">{komikTitle} <span>Chapter {number}</span></h1>
           <div className="kr-topbar__controls">
             {komik?.chapters.length > 1 && (
               <select
@@ -195,13 +195,13 @@ const Chapter = ({ chapterSlug, komikSlug, chapter, komik }) => {
       </div>
 
       <nav className="kr-nav" aria-label="Navigasi chapter">
-        <button type="button" className="kr-nav__btn kr-nav__btn--prev" onClick={onPrevChapter ?? undefined} disabled={!onPrevChapter}>
+        <button type="button" className="btn btn--lg" onClick={onPrevChapter ?? undefined} disabled={!onPrevChapter}>
           <Icon name="arrow-left" size={18} /> Sebelumnya
         </button>
-        <Link to={`/komik/${komikSlug}`} className="kr-nav__btn kr-nav__btn--home">
+        <Link to={`/komik/${komikSlug}`} className="btn btn--lg">
           <Icon name="list" size={18} /> Daftar chapter
         </Link>
-        <button type="button" className="kr-nav__btn kr-nav__btn--next" onClick={onNextChapter ?? undefined} disabled={!onNextChapter}>
+        <button type="button" className="btn btn--lg btn-primary" onClick={onNextChapter ?? undefined} disabled={!onNextChapter}>
           Berikutnya <Icon name="arrow-right" size={18} />
         </button>
       </nav>
@@ -223,11 +223,18 @@ const KomikReader = () => {
   useEffect(() => {
     const ctrl = new AbortController();
     comicAPI.getComicChapter(chapterSlug, { signal: ctrl.signal }).then(
-      (chapter) => setResult({ chapterSlug, chapter }),
+      (chapter) => {
+        if (ctrl.signal.aborted) return;
+        if (chapter.images.length > 0) {
+          if (komikHistory.find(komikSlug)?.chapterSlug !== chapterSlug) recordOpen('komik');
+          markStarted('komik', komikSlug);
+        }
+        setResult({ chapterSlug, chapter });
+      },
       (err) => { if (err?.name !== 'AbortError') setResult({ chapterSlug, error: err?.message ?? 'Gagal memuat chapter' }); },
     );
     return () => ctrl.abort();
-  }, [chapterSlug, attempt]);
+  }, [chapterSlug, komikSlug, attempt]);
 
   // Title, cover and chapter list for history and the picker. Reading works
   // without them, so a failure is ignored.
@@ -239,9 +246,9 @@ const KomikReader = () => {
 
   if (result?.chapterSlug !== chapterSlug) {
     return (
-      <div className="kr-loading main-container" role="status" aria-live="polite">
-        <div className="kr-loading__spinner" aria-hidden="true" />
-        <p className="kr-loading__text">Memuat chapter...</p>
+      <div className="loading-container" role="status">
+        <div className="spinner" aria-hidden="true" />
+        <p>Memuat chapter...</p>
       </div>
     );
   }
@@ -256,8 +263,8 @@ const KomikReader = () => {
           <button type="button" className="btn btn-primary" onClick={() => { setResult(null); setAttempt((n) => n + 1); }}>
             <Icon name="refresh" size={16} /> Coba lagi
           </button>
-          <Link to={`/komik/${komikSlug}`} className="btn btn-secondary">Daftar chapter</Link>
-          <button type="button" className="btn btn-secondary" onClick={() => navigate(-1)}>Kembali</button>
+          <Link to={`/komik/${komikSlug}`} className="btn">Daftar chapter</Link>
+          <button type="button" className="btn" onClick={() => navigate(-1)}>Kembali</button>
         </div>
       </div>
     );

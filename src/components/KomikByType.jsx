@@ -15,10 +15,7 @@ const KomikByType = () => {
 
   return (
     <div className="main-container">
-      <header className="page-header">
-        <h1 className="main-title">{label}</h1>
-        <p className="subtitle">Daftar {type} dengan chapter terbaru</p>
-      </header>
+      <header className="page-header"><h1>{label}</h1></header>
       <nav className="filter-tabs" aria-label="Filter tipe">
         {Object.entries(TYPE_LABEL).map(([t, text]) => (
           <Link

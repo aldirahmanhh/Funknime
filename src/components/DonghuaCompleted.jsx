@@ -11,9 +11,7 @@ const fetchPage = async (page, options) => {
 
 const DonghuaCompleted = () => (
   <DonghuaListPage
-    title="Donghua Completed"
-    subtitle="Donghua yang sudah tamat"
-    status="Completed"
+    title="Donghua sudah tamat"
     fetchPage={fetchPage}
     emptyText="Tidak ada donghua untuk ditampilkan."
   />

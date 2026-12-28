@@ -41,6 +41,18 @@ export const normalizeStreamDetail = (payload) => {
   };
 };
 
+// The full title list marks airing shows inside the title itself.
+export const normalizeTitleList = (payload) => ({
+  ...payload,
+  data: {
+    ...payload?.data,
+    list: (payload?.data?.list ?? []).map((group) => ({
+      ...group,
+      animeList: (group.animeList ?? []).map((a) => ({ ...a, title: String(a.title ?? '').replace(/\s*On-Going$/i, '') })),
+    })),
+  },
+});
+
 const SEARCH_PATH = {
   otakudesu: (q) => `/search/${enc(q)}`,
   samehadaku: (q) => `/samehadaku/search?q=${enc(q)}`,
@@ -56,7 +68,7 @@ export const animeAPI = {
   getSchedule: (o) => anime('/schedule', o),
   getOngoing: (page = 1, o) => anime(`/ongoing-anime?page=${page}`, o),
   getCompleted: (page = 1, o) => anime(`/complete-anime?page=${page}`, o),
-  getUnlimited: (o) => anime('/unlimited', o),
+  getUnlimited: async (o) => normalizeTitleList(await anime('/unlimited', o)),
   getAnimeDetail: (slug, o) => anime(`/anime/${enc(slug)}`, o),
   getEpisodeDetail: (slug) => anime(`/episode/${enc(slug)}`, PRIORITY),
   getBatch: (slug, o) => anime(`/batch/${enc(slug)}`, o),

@@ -1,0 +1,10 @@
+.dialog {
+  border: none;
+  background: var(--surface-1);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-xl);
+}
+.dialog::backdrop { background: rgba(0, 0, 0, 0.72); }
+.dialog[open] { animation: rise var(--transition-normal); }
+.dialog[open]::backdrop { animation: fade var(--transition-normal); }
+html:has(dialog[open]) { overflow: hidden; }

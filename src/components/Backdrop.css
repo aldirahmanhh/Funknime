@@ -1,0 +1,14 @@
+.backdrop { position: absolute; inset: 0; z-index: -1; overflow: hidden; background: var(--bg); }
+.backdrop img {
+  width: 100%; height: 100%; object-fit: cover; object-position: center 25%;
+  filter: blur(44px) saturate(1.35) brightness(0.62);
+  transform: scale(1.25);
+  animation: fade var(--transition-slow);
+}
+/* Art dissolves into the page: dark under the text, black at the bottom edge. */
+.backdrop::after {
+  content: ''; position: absolute; inset: 0 0 -1px;
+  background:
+    linear-gradient(to top, var(--bg) 4px, rgba(8, 8, 11, 0) 60%),
+    linear-gradient(to right, rgba(8, 8, 11, 0.72), rgba(8, 8, 11, 0) 70%);
+}

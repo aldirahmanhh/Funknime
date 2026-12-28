@@ -11,7 +11,7 @@ const NotFound = () => {
       <p className="error-hint">Alamatnya mungkin salah atau halamannya sudah dipindah.</p>
       <div className="error-actions">
         <Link to="/" className="btn btn-primary"><Icon name="home" size={16} /> Ke beranda</Link>
-        <Link to="/search" className="btn btn-secondary"><Icon name="search" size={16} /> Cari judul</Link>
+        <Link to="/search" className="btn"><Icon name="search" size={16} /> Cari judul</Link>
       </div>
     </div>
   );

@@ -1,94 +1,11 @@
-/* ========== GENRES PAGE ========== */
-
-/* Genre grid — quiet tiles, no borders, no gradients (DESIGN.md §5) */
-.genres-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: var(--space-3);
-  margin-bottom: var(--space-6);
-}
-
+/* Shared by the anime, donghua and comic genre pages. */
+.genres-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--space-2); margin-bottom: var(--space-10); }
 .genre-card {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  background: var(--surface-1);
-  border: none;
-  border-radius: var(--radius-lg);
-  color: var(--text-primary);
-  font-weight: 600;
-  font-size: var(--text-sm);
-  text-align: left;
-  cursor: pointer;
-  transition: transform var(--transition-normal), box-shadow var(--transition-normal);
-  overflow: hidden;
+  display: flex; align-items: center; min-height: 48px; padding: var(--space-2) var(--space-4);
+  background: var(--surface-1); border-radius: var(--radius-md);
+  font-size: var(--text-sm); font-weight: 600; text-align: left; line-height: 1.25;
+  transition: background-color var(--transition-fast);
 }
-
-.genre-card:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-md);
-}
-
-.genre-card--active {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-
-.genre-card--active:hover {
-  box-shadow: var(--shadow-md);
-}
-
-.genre-card-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.genre-card-badge {
-  font-size: 0.625rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: var(--accent-text);
-  background: rgba(139, 92, 246, 0.18);
-  border-radius: var(--radius-full);
-  padding: 1px 6px;
-  flex-shrink: 0;
-}
-
-/* Result section */
-.genres-result-section {
-  margin-top: var(--space-8);
-}
-
-.genres-result-header {
-  margin-bottom: var(--space-5);
-}
-
-.genres-result-title-group {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-
-@media (max-width: 768px) {
-  .genres-grid {
-    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-    gap: var(--space-2);
-  }
-  .genre-card {
-    padding: var(--space-2) var(--space-3);
-    font-size: var(--text-xs);
-  }
-}
-
-@media (max-width: 480px) {
-  .genres-grid {
-    grid-template-columns: repeat(3, 1fr);
-  }
-}
+.genre-card:hover { background: var(--surface-3); }
+.genre-card[aria-pressed='true'] { background: var(--cta-bg); color: var(--cta-fg); }
+@media (max-width: 639px) { .genres-grid { grid-template-columns: repeat(3, 1fr); } .genre-card { padding: var(--space-2) var(--space-3); overflow-wrap: anywhere; } }

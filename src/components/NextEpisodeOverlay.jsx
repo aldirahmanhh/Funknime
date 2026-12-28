@@ -17,7 +17,7 @@ const NextEpisodeOverlay = ({ onNext, onCancel }) => {
       <p className="next-episode__text">Episode berikutnya dalam <span className="num">{left}</span> detik</p>
       <div className="next-episode__actions">
         <button type="button" className="btn btn-primary" onClick={onNext} autoFocus>Putar sekarang</button>
-        <button type="button" className="btn btn-secondary" onClick={onCancel}>Batal</button>
+        <button type="button" className="btn" onClick={onCancel}>Batal</button>
       </div>
     </div>
   );

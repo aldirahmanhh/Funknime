@@ -1,8 +1,8 @@
-import { ComicGrid } from './ComicCard';
+import { usePagedList } from '../hooks/usePagedList';
+import ComicCard from './ComicCard';
 import ErrorPage from './ErrorPage';
 import LoadMoreButton from './LoadMoreButton';
-import { SkeletonAnimeGrid } from './Skeleton';
-import { usePagedList } from '../hooks/usePagedList';
+import SkeletonGrid from './Skeleton';
 
 const keyOf = (comic) => comic.slug;
 
@@ -11,20 +11,13 @@ const ComicPagedGrid = ({ fetchPage, emptyText }) => {
   const { items, hasMore, loading, error, loadNext, retry } = usePagedList(fetchPage, keyOf);
 
   if (items.length === 0) {
-    if (loading) {
-      return (
-        <div role="status">
-          <SkeletonAnimeGrid count={12} />
-          <span className="visually-hidden">Memuat komik...</span>
-        </div>
-      );
-    }
-    if (error) return <ErrorPage title="Gagal memuat komik" message={error} onRetry={retry} />;
+    if (loading) return <SkeletonGrid label="Memuat komik..." />;
+    if (error) return <ErrorPage title="Komik gagal dimuat" message={error} onRetry={retry} />;
     return <div className="empty-state"><p>{emptyText}</p></div>;
   }
   return (
     <>
-      <ComicGrid comics={items} />
+      <div className="anime-grid">{items.map((comic) => <ComicCard key={comic.slug} comic={comic} />)}</div>
       {hasMore && <LoadMoreButton loading={loading} error={error} onClick={loadNext} />}
     </>
   );

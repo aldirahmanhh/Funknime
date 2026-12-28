@@ -38,19 +38,19 @@ class ErrorBoundary extends Component {
     return (
       <div className="error-container main-container" role="alert">
         <div className="error-icon" aria-hidden="true"><Icon name="alert" size={26} /></div>
-        <h2>Ada yang Salah</h2>
+        <h2>Halaman ini gagal dimuat</h2>
         <p className="error-message">
-          Halaman ini gagal dimuat. Coba muat ulang atau kembali ke beranda.
+          Coba muat ulang atau kembali ke beranda.
         </p>
         <p className="error-hint">
-          Kalau masalahnya terus muncul, kabarin kami lewat "Lapor bug" di bawah halaman.
+          Kalau masalahnya terus muncul, beri tahu kami lewat &ldquo;Lapor bug&rdquo; di bawah halaman.
         </p>
         <div className="error-actions">
           <button type="button" className="btn btn-primary" onClick={this.handleReload}>
-            <Icon name="refresh" size={16} /> Muat Ulang
+            <Icon name="refresh" size={16} /> Muat ulang
           </button>
-          <Link to="/" className="btn btn-secondary" onClick={this.handleReset}>
-            <Icon name="home" size={16} /> Ke Beranda
+          <Link to="/" className="btn" onClick={this.handleReset}>
+            <Icon name="home" size={16} /> Ke beranda
           </Link>
         </div>
       </div>

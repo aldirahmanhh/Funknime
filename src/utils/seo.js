@@ -4,7 +4,7 @@ const DEFAULT_IMAGE = `${SITE}/icon-512.png`;
 
 export const HOME_META = {
   title: 'MrFunk - Nonton Anime, Donghua & Baca Komik Sub Indo Gratis',
-  description: 'Nonton anime dan donghua sub Indo serta baca manga, manhwa, dan manhua gratis di MrFunk. Tanpa login, update setiap hari.',
+  description: 'Nonton anime dan donghua sub Indo serta baca manga, manhwa, dan manhua gratis di MrFunk. Update setiap hari.',
 };
 
 // Static routes. Detail pages set their own meta once data arrives.
@@ -27,7 +27,9 @@ const ROUTES = {
   '/komik/type/manhua': { title: 'Baca Manhua Bahasa Indonesia', description: 'Daftar manhua China bahasa Indonesia dengan chapter terbaru.' },
   '/search': { title: 'Cari Anime, Donghua & Komik', noindex: true },
   '/history': { title: 'Riwayat', noindex: true },
-  '/bookmark': { title: 'Bookmark', noindex: true },
+  '/daftar': { title: 'Daftar Saya', noindex: true },
+  '/akun': { title: 'Akun dan data', noindex: true },
+  '/acak': { title: 'Pilihkan anime untukku', description: 'Bingung mau nonton apa? Dapatkan satu judul anime sub Indo secara acak.' },
 };
 
 export const routeMeta = (pathname) => ROUTES[pathname.replace(/(.)\/+$/, '$1')] ?? { title: SITE_NAME };

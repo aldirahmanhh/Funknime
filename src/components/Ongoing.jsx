@@ -9,14 +9,7 @@ const Ongoing = () => {
     () => createMergedPager([animeAPI.getOngoing, animeAPI.getOngoingSamehadaku], mergeAnimeLists),
     [],
   );
-  return (
-    <AnimeListPage
-      title="Sedang Tayang"
-      subtitle="Anime yang sedang tayang dari Otakudesu &amp; Samehadaku."
-      status="Ongoing"
-      fetchPage={fetchPage}
-    />
-  );
+  return <AnimeListPage title="Anime sedang tayang" fetchPage={fetchPage} />;
 };
 
 export default Ongoing;

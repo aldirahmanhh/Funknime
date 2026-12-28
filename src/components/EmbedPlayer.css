@@ -1,82 +1,9 @@
-/* EmbedPlayer — iframe wrapper + overlay controls */
-
-.embed-player {
-  width: 100%;
-  height: 100%;
-  position: relative;
-  background: #000;
-  border-radius: inherit;
-  overflow: hidden;
-}
-
+.embed-player { position: absolute; inset: 0; }
+.embed-player iframe { width: 100%; height: 100%; border: none; }
 .embed-player__loader {
-  position: absolute;
-  inset: 0;
-  z-index: 5;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  background: var(--bg);
-  gap: var(--space-3);
+  position: absolute; inset: 0; z-index: 5;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3);
+  background: #000000; color: var(--text-secondary); font-size: var(--text-sm);
 }
-.embed-player__loader-text {
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-}
-
-.embed-player__iframe {
-  width: 100%;
-  height: 100%;
-  border: none;
-  transition: opacity 0.3s ease;
-}
-
-.embed-player__controls {  position: absolute;
-  top: var(--space-2);
-  right: var(--space-2);
-  display: flex;
-  gap: 4px;
-  z-index: 3;
-}
-
-.embed-player__btn {
-  background: rgba(0, 0, 0, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  border-radius: var(--radius-sm);
-  color: #fff;
-  padding: var(--space-2) 10px;
-  min-height: 32px;
-  font-size: 0.75rem;
-  font-weight: 600;
-  font-family: var(--font-body);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  backdrop-filter: blur(4px);
-  transition: background var(--transition-fast), transform var(--transition-fast);
-}
-.embed-player__btn:hover {
-  background: rgba(0, 0, 0, 0.75);
-}
-
-.embed-player__slow {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
-  z-index: 6;
-}
-.embed-player__slow-text {
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-  margin: 0;
-}
-.embed-player__slow-actions {
-  display: flex;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  justify-content: center;
-}
+.embed-player__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); }
+.embed-player__reload { position: absolute; top: var(--space-2); right: var(--space-2); z-index: 3; background: var(--scrim); color: var(--text-primary); }

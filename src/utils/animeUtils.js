@@ -59,13 +59,6 @@ export const mergeProviderLists = (
   return Array.from(map.values());
 };
 
-/** Provider label for a merged item. */
-export const providerHintOf = ({ providers = [], provider }) => {
-  const list = providers.length > 0 ? providers : [provider];
-  if (list.includes('otakudesu') && list.includes('samehadaku')) return 'Otakudesu & Samehadaku';
-  return list.includes('samehadaku') ? 'Samehadaku' : 'Otakudesu';
-};
-
 /**
  * Backward-compatible alias for code that imports `mergeAnimeLists`
  * with the default Otakudesu/Samehadaku pairing.

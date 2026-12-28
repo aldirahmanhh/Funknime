@@ -3,8 +3,8 @@ import { useSearchParams } from 'react-router-dom';
 import { comicAPI } from '../services/api';
 import ComicPagedGrid from './ComicPagedGrid';
 import ErrorPage from './ErrorPage';
-import Icon from './Icon';
-import './KomikGenres.css';
+import SkeletonGrid from './Skeleton';
+import './Genres.css';
 
 const KomikGenres = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -16,62 +16,31 @@ const KomikGenres = () => {
   useEffect(() => {
     const ctrl = new AbortController();
     comicAPI.getComicGenres({ signal: ctrl.signal }).then(
-      (list) => { setGenres(list); setError(null); },
-      (err) => { if (err?.name !== 'AbortError') setError(err?.message ?? 'Gagal memuat genre'); },
+      setGenres,
+      (err) => { if (!ctrl.signal.aborted) setError(err.message); },
     );
     return () => ctrl.abort();
   }, [attempt]);
 
   const fetchPage = useCallback((page, options) => comicAPI.getComicByGenre(selected, page, options), [selected]);
-  const select = (slug) => setSearchParams(slug ? { genre: slug } : {}, { replace: true });
-
   const title = genres?.find((g) => g.slug === selected)?.title ?? selected;
 
   return (
-    <div className="kg-page main-container">
-      <header className="page-header kg-hero">
-        <h1 className="main-title">Genre Komik</h1>
-        <p className="subtitle">
-          {genres ? `${genres.length} genre tersedia` : 'Temukan komik berdasarkan genre'}
-        </p>
-      </header>
-
+    <div className="main-container">
+      <header className="page-header"><h1>{selected ? `Komik ${title}` : 'Genre komik'}</h1></header>
       {genres ? (
-        <div className="kg-genre-grid" role="group" aria-label="Pilih genre">
-          {genres.map((genre) => {
-            const active = selected === genre.slug;
-            return (
-              <button
-                key={genre.slug}
-                type="button"
-                className={`filter-tab kg-genre-btn${active ? ' active' : ''}`}
-                onClick={() => select(active ? '' : genre.slug)}
-                aria-pressed={active}
-              >
-                {genre.title}
-              </button>
-            );
-          })}
+        <div className="genres-grid" role="group" aria-label="Pilih genre">
+          {genres.map((genre) => (
+            <button key={genre.slug} type="button" className="genre-card" aria-pressed={selected === genre.slug}
+              onClick={() => setSearchParams(selected === genre.slug ? {} : { genre: genre.slug })}>
+              {genre.title}
+            </button>
+          ))}
         </div>
       ) : error ? (
-        <ErrorPage title="Gagal memuat genre" message={error} onRetry={() => setAttempt((n) => n + 1)} />
-      ) : (
-        <div className="loading-container" role="status"><div className="spinner" /><p>Memuat genre...</p></div>
-      )}
-
-      {selected ? (
-        <section className="kg-result-section">
-          <div className="section-header">
-            <h2 className="section-title">{title}</h2>
-            <button type="button" className="btn btn-ghost btn--sm" onClick={() => select('')}>
-              <Icon name="close" size={14} /> Hapus
-            </button>
-          </div>
-          <ComicPagedGrid fetchPage={fetchPage} emptyText={`Tidak ada komik di genre ${title}.`} />
-        </section>
-      ) : genres && (
-        <p className="kg-hint empty-state">Pilih genre di atas untuk melihat komik.</p>
-      )}
+        <ErrorPage title="Genre gagal dimuat" message={error} onRetry={() => { setError(null); setAttempt((n) => n + 1); }} />
+      ) : !selected && <SkeletonGrid />}
+      {selected && <ComicPagedGrid fetchPage={fetchPage} emptyText={`Tidak ada komik di genre ${title}.`} />}
     </div>
   );
 };

@@ -4,8 +4,8 @@
   "description": "Situs streaming anime & donghua sub Indo gratis terlengkap. Ribuan judul, update setiap hari.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0A0A0F",
-  "theme_color": "#9333EA",
+  "background_color": "#08080B",
+  "theme_color": "#08080B",
   "orientation": "any",
   "scope": "/",
   "id": "/",
@@ -53,9 +53,9 @@
       "url": "/search"
     },
     {
-      "name": "Anime Ongoing",
-      "short_name": "Ongoing",
-      "url": "/ongoing"
+      "name": "Daftar Saya",
+      "short_name": "Daftar",
+      "url": "/daftar"
     },
     {
       "name": "Riwayat Tonton",

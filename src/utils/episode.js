@@ -27,5 +27,11 @@ export const episodeNumberOf = (ep) => {
   return trailing ? parseInt(trailing[1], 10) : null;
 };
 
+/** Highest number in a list of numbers or numeric strings, null when none. */
+export const latestNumber = (values) => {
+  const numbers = values.map((v) => parseFloat(v)).filter(Number.isFinite);
+  return numbers.length > 0 ? Math.max(...numbers) : null;
+};
+
 export const stripEpisodeSuffix = (title) =>
   String(title ?? '').replace(/\s*episode\s+\d+.*$/i, '').trim();

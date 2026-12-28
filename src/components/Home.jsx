@@ -1,528 +1,240 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useUserData } from '../hooks/useUserData';
+import { DONATE_URL } from '../navigation';
 import { animeAPI, comicAPI } from '../services/api';
-import { SkeletonAnimeGrid } from './Skeleton';
+import { mergeAnimeLists } from '../utils/animeUtils';
+import { buildContinueList, showKey } from '../utils/continueList';
+import { todayName } from '../utils/days';
+import { komikHistory } from '../utils/komikHistory';
+import { entryPath, getList, hasNewEpisode, KINDS } from '../utils/myList';
+import { animeHistory, donghuaHistory } from '../utils/watchHistory';
 import AnimeCard from './AnimeCard';
-import AnimeCarousel from './AnimeCarousel';
-import { getWatchHistory, formatTime } from '../utils/watchHistory';
-import { getDonghuaHistory, formatTime as fmtDong } from '../utils/donghuaHistory';
-import { getKomikHistory, parseChapterNum } from '../utils/komikHistory';
-import { mergeAnimeLists, providerHintOf } from '../utils/animeUtils';
-import { getHighResPoster } from '../utils/imageOptim';
-import Icon from './Icon';
+import Billboard, { BillboardSkeleton } from './Billboard';
 import ComicCard from './ComicCard';
-import ComicImage from './ComicImage';
-import DonghuaPoster from './DonghuaPoster';
+import ContinueCard from './ContinueCard';
+import ErrorPage from './ErrorPage';
+import Icon from './Icon';
+import Poster from './Poster';
+import PosterCard from './PosterCard';
+import Rail, { RailSkeleton } from './Rail';
 import './Home.css';
 
-const DAY_ORDER = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const BILLBOARD_SIZE = 6;
+const TOP_SIZE = 10;
+const RAIL_SIZE = 20;
 
-// requestIdleCallback isn't universal; fall back to setTimeout so deferred
-// fetches still run instead of throwing (which would nuke the whole page).
-const scheduleIdle = (cb, timeout = 2500) => {
-  if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
-    return window.requestIdleCallback(cb, { timeout });
+const readContinue = () => buildContinueList({
+  anime: animeHistory.getHistory(),
+  donghua: donghuaHistory.getHistory(),
+  komik: komikHistory.getHistory(),
+}).slice(0, 12);
+const readNew = () => KINDS.flatMap((kind) => getList(kind).filter(hasNewEpisode).map((entry) => ({ kind, entry })));
+
+const forget = (item) => {
+  if (item.kind === 'komik') {
+    komikHistory.removeWhere((h) => h.komikSlug === item.slug);
+    return;
   }
-  return setTimeout(cb, Math.min(timeout, 800));
+  const key = showKey({ animeTitle: item.title });
+  (item.kind === 'donghua' ? donghuaHistory : animeHistory).removeWhere((h) => showKey(h) === key);
 };
-const cancelIdle = (id) => {
-  if (typeof window !== 'undefined' && typeof window.cancelIdleCallback === 'function') {
-    window.cancelIdleCallback(id);
-  } else {
-    clearTimeout(id);
-  }
+
+const asDonghua = (list) => (list ?? []).map((item) => ({ ...item, provider: 'donghua' }));
+
+/**
+ * The first provider paints the page, the rest fill in. Each part is null while
+ * loading and an empty list when its provider is down.
+ */
+const useCatalogue = (attempt) => {
+  const [data, setData] = useState({ anime: null, donghua: null, schedule: null, comics: null, error: null });
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    const options = { signal: ctrl.signal };
+    const put = (part) => { if (!ctrl.signal.aborted) setData((d) => ({ ...d, ...part })); };
+    const orNull = (promise) => promise.catch(() => null);
+
+    const loadAnime = async () => {
+      let failure = null;
+      const home = await animeAPI.getHome(options).catch((err) => { failure = err; return null; });
+      const ongoing = home?.data?.ongoing?.animeList;
+      const completed = home?.data?.completed?.animeList;
+      if (home) put({ anime: { ongoing: mergeAnimeLists(ongoing), completed: mergeAnimeLists(completed) }, error: null });
+
+      const [ongoingB, completedB] = await Promise.all([
+        orNull(animeAPI.getOngoingSamehadaku(1, options)),
+        orNull(animeAPI.getCompletedSamehadaku(1, options)),
+      ]);
+      put({
+        anime: {
+          ongoing: mergeAnimeLists(ongoing, ongoingB?.data?.animeList),
+          completed: mergeAnimeLists(completed, completedB?.data?.animeList),
+        },
+        error: home || ongoingB || completedB ? null : failure.message,
+      });
+    };
+    const loadDonghua = async () => {
+      const [ongoing, completed] = await Promise.all([
+        orNull(animeAPI.getDonghuaOngoing(1, options)),
+        orNull(animeAPI.getDonghuaCompleted(1, options)),
+      ]);
+      put({ donghua: { ongoing: asDonghua(ongoing?.ongoing_donghua), completed: asDonghua(completed?.completed_donghua) } });
+    };
+    const loadComics = async () => {
+      const [popular, latest] = await Promise.all([
+        orNull(comicAPI.getComicPopuler(options)),
+        orNull(comicAPI.getComicTerbaru(1, options)),
+      ]);
+      put({ comics: { popular: popular?.items ?? [], latest: latest?.items ?? [] } });
+    };
+    const loadSchedule = async () => {
+      const res = await orNull(animeAPI.getSchedule(options));
+      const today = (Array.isArray(res?.data) ? res.data : []).find((d) => d.day === todayName());
+      put({ schedule: (today?.anime_list ?? []).map((a) => ({ ...a, provider: 'otakudesu' })) });
+    };
+
+    loadAnime();
+    loadSchedule();
+    loadDonghua();
+    loadComics();
+    return () => ctrl.abort();
+  }, [attempt]);
+
+  return data;
+};
+
+const useDonors = () => {
+  const [donors, setDonors] = useState([]);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    fetch('/api/trakteer?action=supports&limit=50&page=1', { signal: ctrl.signal })
+      .then((r) => r.json())
+      .then((d) => {
+        const list = Array.isArray(d?.result?.data) ? d.result.data : [];
+        setDonors([...list].sort((a, b) => (b.amount || 0) - (a.amount || 0)).slice(0, 5));
+      })
+      .catch(() => {}); // the support panel stands on its own
+    return () => ctrl.abort();
+  }, []);
+  return donors;
+};
+
+const AnimeRail = ({ title, to, items }) => {
+  if (!items) return <RailSkeleton />;
+  if (items.length === 0) return null;
+  return (
+    <Rail title={title} to={to}>
+      {items.slice(0, RAIL_SIZE).map((anime) => <AnimeCard key={`${anime.provider}:${anime.animeId ?? anime.slug}`} anime={anime} />)}
+    </Rail>
+  );
+};
+
+const RankCard = ({ rank, comic }) => (
+  <Link to={`/komik/${comic.slug}`} className="rank-card" title={comic.title} aria-label={`Peringkat ${rank}: ${comic.title}`}>
+    <span className="rank-card__number" aria-hidden="true">{rank}</span>
+    <span className="rank-card__poster card-image-wrapper"><Poster kind="komik" src={comic.poster} title={comic.title} /></span>
+  </Link>
+);
+
+const Support = () => {
+  const donors = useDonors();
+  return (
+    <section className="support" aria-labelledby="support-title">
+      <div className="support__pitch">
+        <h2 id="support-title">Dukung MrFunk</h2>
+        <p>Situs ini gratis. Trakteeran kamu membayar server dan domainnya.</p>
+        <a href={DONATE_URL} target="_blank" rel="noopener noreferrer" className="btn btn-primary"><Icon name="heart" size={18} /> Trakteer sekarang</a>
+      </div>
+      {donors.length > 0 && (
+        <ol className="support__donors" aria-label="Donatur teratas">
+          {donors.map((donor, i) => (
+            <li key={`${donor.updated_at}-${i}`}>
+              <span className="support__rank">{i + 1}</span>
+              <span className="support__name">
+                {donor.supporter_name || 'Anonim'}
+                {donor.support_message && <small>{donor.support_message}</small>}
+              </span>
+              <span className="num">Rp {(donor.amount || 0).toLocaleString('id-ID')}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
 };
 
 const Home = () => {
-  const [homeData, setHomeData] = useState(null);
-  const [donghuaData, setDonghuaData] = useState(null);
-  const [komikData, setKomikData] = useState(null);
-  const [scheduleData, setScheduleData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [watchHistory] = useState(() => getWatchHistory());
-  const [donghuaHistory] = useState(() => getDonghuaHistory());
-  const [komikHistory] = useState(() => getKomikHistory());
-  const [topDonors, setTopDonors] = useState([]);
-  const [komikLoading, setKomikLoading] = useState(false);
-  const [komikError, setKomikError] = useState(null);
-  const [komikRetry, setKomikRetry] = useState(0);
+  const [attempt, setAttempt] = useState(0);
+  const { anime, donghua, schedule, comics, error } = useCatalogue(attempt);
+  const continueItems = useUserData(readContinue);
+  const newItems = useUserData(readNew);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
-  useEffect(() => {
-    let cancelled = false;
+  // Donghua and comics can still fill the page while the anime sources are down.
+  const nothing = error && !donghua?.ongoing.length && !comics?.popular.length && donghua && comics;
+  if (nothing) return <ErrorPage title="Beranda gagal dimuat" message={error} onRetry={retry} />;
 
-    const fetchCritical = async () => {
-      try {
-        let homeError = null;
-        const homeRes = await animeAPI.getHome().catch((err) => { homeError = err; return null; });
-        if (cancelled) return;
-
-        const otakOngoing = mergeAnimeLists(homeRes?.data?.ongoing?.animeList, [], 'Ongoing');
-        const otakCompleted = mergeAnimeLists(homeRes?.data?.completed?.animeList, [], 'Completed');
-
-        // Otakudesu is down: the other providers can still fill the page.
-        if (homeError) {
-          const filled = await fetchSecondary(otakOngoing, otakCompleted);
-          if (!filled) throw homeError;
-          if (!cancelled) setLoading(false);
-          return;
-        }
-
-        setHomeData({ ongoing: otakOngoing, completed: otakCompleted });
-        setLoading(false);
-
-        scheduleIdle(
-          () => { if (!cancelled) fetchSecondary(otakOngoing, otakCompleted); },
-          2000,
-        );
-      } catch (err) {
-        if (cancelled) return;
-        setError(err?.message ?? 'Gagal memuat data');
-        setLoading(false);
-      }
-    };
-
-    // Resolves to whether any provider answered.
-    const fetchSecondary = async (otakOngoing, otakCompleted) => {
-      const [sameOngoingRes, sameCompletedRes, scheduleRes, donghuaOngoingRes, donghuaCompletedRes] = await Promise.all([
-        animeAPI.getOngoingSamehadaku().catch(() => null),
-        animeAPI.getCompletedSamehadaku().catch(() => null),
-        animeAPI.getSchedule().catch(() => null),
-        animeAPI.getDonghuaOngoing(1).catch(() => null),
-        animeAPI.getDonghuaCompleted(1).catch(() => null),
-      ]);
-      if (cancelled) return true;
-
-      const sameOngoing = sameOngoingRes?.data?.animeList || [];
-      const sameCompleted = sameCompletedRes?.data?.animeList || [];
-
-      setHomeData({
-        ongoing: mergeAnimeLists(otakOngoing, sameOngoing, 'Ongoing'),
-        completed: mergeAnimeLists(otakCompleted, sameCompleted, 'Completed'),
-      });
-      setDonghuaData({
-        ongoing: donghuaOngoingRes?.ongoing_donghua || [],
-        completed: donghuaCompletedRes?.completed_donghua || [],
-      });
-      if (scheduleRes?.data) setScheduleData(scheduleRes);
-      return Boolean(sameOngoingRes || sameCompletedRes || donghuaOngoingRes || donghuaCompletedRes);
-    };
-
-    fetchCritical();
-
-    const idleId = scheduleIdle(
-      () => {
-        fetch('/api/trakteer?action=supports&limit=50&page=1')
-          .then((r) => r.json())
-          .then((d) => {
-            const donors = Array.isArray(d?.result?.data) ? d.result.data : [];
-            if (!cancelled) setTopDonors([...donors].sort((a, b) => (b.amount || 0) - (a.amount || 0)));
-          })
-          .catch(() => {});
-      },
-      5000,
-    );
-
-    return () => {
-      cancelled = true;
-      cancelIdle(idleId);
-    };
-  }, []);
-
-  // Komik loads in its own effect (retryable) instead of being buried in the
-  // main effect: previously a transient failure left {latest:[],populer:[]}
-  // with no message and no way to retry, so the section looked "gone".
-  useEffect(() => {
-    let cancelled = false;
-    const fetchKomik = async () => {
-      setKomikLoading(true);
-      setKomikError(null);
-      try {
-        const [latestRes, populerRes] = await Promise.all([
-          comicAPI.getComicTerbaru(1).catch(() => null),
-          comicAPI.getComicPopuler().catch(() => null),
-        ]);
-        if (cancelled) return;
-        const latest = latestRes?.items ?? [];
-        const populer = populerRes?.items ?? [];
-        setKomikData({ latest, populer });
-        if (latest.length === 0 && populer.length === 0) {
-          setKomikError('Komik gagal dimuat. Coba lagi.');
-        }
-      } catch {
-        if (!cancelled) {
-          setKomikData({ latest: [], populer: [] });
-          setKomikError('Komik gagal dimuat. Coba lagi.');
-        }
-      } finally {
-        if (!cancelled) setKomikLoading(false);
-      }
-    };
-    const idleId = scheduleIdle(() => { if (!cancelled) fetchKomik(); }, 2500);
-    return () => { cancelled = true; cancelIdle(idleId); };
-  }, [komikRetry]);
-
-  if (loading) {
-    return (
-      <div className="home-container main-container">
-        <header className="page-header home-hero">
-          <div className="skeleton skeleton-text" style={{ height: 40, width: 240 }} />
-          <div className="skeleton skeleton-text" style={{ height: 20, width: 320, marginTop: 12 }} />
-        </header>
-        <section className="section"><SkeletonAnimeGrid count={6} /></section>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="error-container main-container">
-        <p className="error-message">Gagal memuat: {error}</p>
-        <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>Coba Lagi</button>
-      </div>
-    );
-  }
-
-  const ongoing = homeData?.ongoing || [];
-  const completed = homeData?.completed || [];
-  const donghuaOngoing = donghuaData?.ongoing || [];
-  const donghuaCompleted = donghuaData?.completed || [];
-  const komikLatest = komikData?.latest || [];
-  const komikPopuler = komikData?.populer || [];
-  const days = Array.isArray(scheduleData?.data) ? scheduleData.data : [];
-
-  const buildRailItems = (animeList, statusOverride, isDonghua = false) =>
-    (animeList || []).map((anime, idx) => {
-      if (isDonghua) {
-        return (
-          <div className="home-rail-card" key={anime.slug ?? idx}>
-            <AnimeCard anime={{ ...anime, animeId: anime.slug, provider: 'donghua' }} index={idx} statusOverride={statusOverride} providerHint="Donghua" priority={idx < 4} />
-          </div>
-        );
-      }
-      return (
-        <div className="home-rail-card" key={anime.animeId ?? anime.slug ?? idx}>
-          <AnimeCard anime={anime} index={idx} statusOverride={statusOverride} providerHint={providerHintOf(anime)} priority={idx < 4} />
-        </div>
-      );
-    });
-
+  const featured = (anime?.ongoing ?? []).filter((a) => a.animeId).slice(0, BILLBOARD_SIZE);
   return (
-    <div className="home-container main-container">
-      {/* ── Hero ── */}
-      <header className="page-header home-hero home-hero--streaming">
-        <div className="home-hero-copy">
-          <div className="home-hero-eyebrow">Gratis · Tanpa Login · Multi-Provider</div>
-          <h1 className="main-title">MrFunk</h1>
-          <p className="subtitle">Nonton anime, donghua, &amp; baca komik sub Indo. Semua gratis.</p>
-          <div className="home-hero-actions">
-            <Link to="/search" className="btn btn-primary btn-large"><Icon name="search" /> Cari</Link>
-            <Link to="/ongoing" className="btn btn-secondary"><Icon name="play" /> Anime</Link>
-            <Link to="/donghua-ongoing" className="btn btn-secondary"><Icon name="monitor" /> Donghua</Link>
-            <Link to="/komik" className="btn btn-secondary"><Icon name="book" /> Komik</Link>
-          </div>
-          <div className="home-hero-stats">
-            <span className="home-stat"><strong>3</strong> Provider Anime</span>
-            <span className="home-stat-sep">·</span>
-            <span className="home-stat">Donghua</span>
-            <span className="home-stat-sep">·</span>
-            <span className="home-stat">Komik</span>
-            <span className="home-stat-sep">·</span>
-            <span className="home-stat">Resume otomatis</span>
-          </div>
-        </div>
-        {ongoing.length > 0 && (
-          <div className="home-hero-featured">
-            <AnimeCarousel items={ongoing.slice(0, 8)} maxItems={8} />
+    <>
+      <h1 className="visually-hidden">MrFunk: nonton anime, donghua, dan baca komik sub Indo</h1>
+      {featured.length > 0 ? <Billboard items={featured} /> : !anime && <BillboardSkeleton />}
+
+      <div className="main-container home">
+        {error && (
+          <div className="notice" role="status">
+            <span>Daftar anime sedang tidak bisa dimuat. {error}</span>
+            <button type="button" className="btn btn--sm" onClick={retry}>Coba lagi</button>
           </div>
         )}
-      </header>
 
-      {/* Watch History */}
-      {watchHistory.length > 0 && (
-        <section className="section home-rail">
-          <div className="section-header home-rail-header">
-            <h2 className="section-title">Lanjut Tonton</h2>
-            <Link to="/history" className="view-all">Lihat semua <Icon name="arrow-right" size={14} /></Link>
-          </div>
-          <div className="home-rail-scroll">
-            {watchHistory.slice(0, 12).map((item, idx) => (
-              <div className="home-rail-card" key={`${item.animeId}-${item.episodeId}-${idx}`}>
-                <Link to={{ pathname: `/watch/${item.episodeId}`, search: item.provider ? `?provider=${item.provider}` : '' }} state={{ provider: item.provider }} className="anime-card card">
-                  <div className="card-image-wrapper">
-                    <span className="anime-card-badge anime-card-badge--ongoing">Lanjut</span>
-                    {item.poster ? <img src={getHighResPoster(item.poster)} alt={item.animeTitle} className="poster" loading="lazy" decoding="async" width={320} height={480} sizes="(max-width: 480px) 44vw, (max-width: 768px) 28vw, (max-width: 1024px) 18vw, 158px" /> : <div className="home-watch-placeholder"><Icon name="play" size={24} /></div>}
-                    <div className="card-overlay"><span className="play-icon" aria-hidden="true"><Icon name="play" size={20} /></span></div>
-                    {item.currentTime > 0 && item.duration > 0 && (
-                      <div className="home-progress-track">
-                        <div className="home-progress-fill" style={{ width: `${Math.min((item.currentTime / item.duration) * 100, 100)}%` }} />
-                      </div>
-                    )}
-                  </div>
-                  <div className="anime-info">
-                    <h3>{item.animeTitle}</h3>
-                    <div className="meta"><span className="episode-count">{item.episodeTitle || 'Episode'}</span></div>
-                    {item.currentTime > 0 && <div className="home-watch-time"><Icon name="clock" size={11} /> <span className="num">{formatTime(item.currentTime)}</span></div>}
-                  </div>
-                </Link>
-              </div>
+        {continueItems.length > 0 && (
+          <Rail title="Lanjutkan" to="/history" size="wide">
+            {continueItems.map((item) => <ContinueCard key={`${item.kind}:${item.slug}`} item={item} onRemove={() => forget(item)} />)}
+          </Rail>
+        )}
+        {newItems.length > 0 && (
+          <Rail title="Baru di daftarmu" to="/daftar">
+            {newItems.map(({ kind, entry }) => (
+              <PosterCard
+                key={`${kind}:${entry.id}`}
+                to={entryPath(kind, entry.id)}
+                kind={kind}
+                slug={entry.id}
+                title={entry.title}
+                poster={entry.poster}
+                meta={`${kind === 'komik' ? 'Chapter' : 'Episode'} ${entry.latest}`}
+                isNew
+              />
             ))}
-          </div>
-        </section>
-      )}
-
-      {/* Donghua History */}
-      {donghuaHistory.length > 0 && (
-        <section className="section home-rail">
-          <div className="section-header home-rail-header">
-            <h2 className="section-title">Lanjut Donghua</h2>
-            <Link to="/history?tab=donghua" className="view-all">Lihat semua <Icon name="arrow-right" size={14} /></Link>
-          </div>
-          <div className="home-rail-scroll">
-            {donghuaHistory.slice(0, 8).map((item, idx) => (
-              <div className="home-rail-card" key={`${item.animeId}-${item.episodeId}-${idx}`}>
-                <Link to={`/watch/${item.episodeId}?provider=donghua`} state={{ provider: 'donghua' }} className="anime-card card">
-                  <div className="card-image-wrapper">
-                    <span className="anime-card-badge anime-card-badge--ongoing">Donghua · Lanjut</span>
-                    <DonghuaPoster slug={item.animeId} src={item.poster} title={item.animeTitle} width={320} height={480} />
-                    <div className="card-overlay"><span className="play-icon" aria-hidden="true"><Icon name="play" size={20} /></span></div>
-                    {item.currentTime > 0 && item.duration > 0 && (
-                      <div className="home-progress-track">
-                        <div className="home-progress-fill" style={{ width: `${Math.min((item.currentTime / item.duration) * 100, 100)}%` }} />
-                      </div>
-                    )}
-                  </div>
-                  <div className="anime-info">
-                    <h3>{item.animeTitle}</h3>
-                    <div className="meta"><span className="episode-count">{item.episodeTitle || 'Episode'}</span></div>
-                    {item.currentTime > 0 && <div className="home-watch-time"><Icon name="clock" size={11} /> <span className="num">{fmtDong(item.currentTime)}</span></div>}
-                  </div>
-                </Link>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Komik History */}
-      {komikHistory.length > 0 && (
-        <section className="section home-rail">
-          <div className="section-header home-rail-header">
-            <h2 className="section-title">Lanjut Baca</h2>
-            <Link to="/history?tab=komik" className="view-all">Lihat semua <Icon name="arrow-right" size={14} /></Link>
-          </div>
-          <div className="home-rail-scroll">
-            {komikHistory.slice(0, 8).map((item, idx) => {
-              const chNum = parseChapterNum(item.chapterSlug) || '?';
-              const progress = item.totalImages ? `${(item.lastPageIndex ?? 0) + 1}/${item.totalImages} hal` : '';
-              return (
-                <div className="home-rail-card" key={`${item.komikSlug}-${item.chapterSlug}-${idx}`}>
-                  <Link to={`/komik/read/${item.chapterSlug}`} state={{ komikSlug: item.komikSlug }} className="anime-card card">
-                    <div className="card-image-wrapper">
-                      <span className="anime-card-badge anime-card-badge--ongoing">Baca · Ch {chNum}</span>
-                      {item.poster ? <ComicImage src={item.poster} title={item.komikTitle} className="poster" width={200} height={300} /> : <div className="home-watch-placeholder"><Icon name="book" size={24} /></div>}
-                      <div className="card-overlay"><span className="play-icon" aria-hidden="true"><Icon name="book" size={20} /></span></div>
-                      {item.scrollProgress > 0 && (
-                        <div className="home-progress-track">
-                          <div className="home-progress-fill" style={{ width: `${Math.min(item.scrollProgress, 100)}%` }} />
-                        </div>
-                      )}
-                    </div>
-                    <div className="anime-info">
-                      <h3>{item.komikTitle}</h3>
-                      <div className="meta"><span className="episode-count">{item.chapterTitle || `Chapter ${chNum}`}</span></div>
-                      {progress && <div className="home-watch-time"><Icon name="clock" size={11} /> <span className="num">{progress}</span></div>}
-                    </div>
-                  </Link>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* ── ANIME Section ── */}
-      <section className="home-category-section">
-        <div className="home-category-header">
-          <h2 className="home-category-title">Anime</h2>
-          <div className="home-category-links">
-            <Link to="/ongoing" className="home-category-link">Ongoing</Link>
-            <Link to="/completed" className="home-category-link">Completed</Link>
-            <Link to="/genres" className="home-category-link">Genres</Link>
-            <Link to="/az-list" className="home-category-link">A-Z</Link>
-          </div>
-        </div>
-        {ongoing.length > 0 && (
-          <div className="home-rail">
-            <div className="section-header home-rail-header"><h3 className="home-rail-title">Sedang tayang</h3><Link to="/ongoing" className="view-all">Lihat semua <Icon name="arrow-right" size={14} /></Link></div>
-            <div className="home-rail-scroll">{buildRailItems(ongoing, 'Ongoing')}</div>
-          </div>
+          </Rail>
         )}
-        {completed.length > 0 && (
-          <div className="home-rail">
-            <div className="section-header home-rail-header"><h3 className="home-rail-title">Baru selesai</h3><Link to="/completed" className="view-all">Lihat semua <Icon name="arrow-right" size={14} /></Link></div>
-            <div className="home-rail-scroll">{buildRailItems(completed, 'Completed')}</div>
-          </div>
+
+        <AnimeRail title={`Tayang hari ${todayName()}`} to="/schedule" items={schedule} />
+        <AnimeRail title="Anime sedang tayang" to="/ongoing" items={anime?.ongoing} />
+        {comics ? comics.popular.length > 0 && (
+          <Rail title="10 komik teratas" to="/komik" size="rank">
+            {comics.popular.slice(0, TOP_SIZE).map((comic, i) => <RankCard key={comic.slug} rank={i + 1} comic={comic} />)}
+          </Rail>
+        ) : <RailSkeleton />}
+        <AnimeRail title="Donghua sedang tayang" to="/donghua-ongoing" items={donghua ? donghua.ongoing : null} />
+        <AnimeRail title="Anime baru tamat" to="/completed" items={anime?.completed} />
+        <AnimeRail title="Donghua sudah tamat" to="/donghua-completed" items={donghua ? donghua.completed : null} />
+        {comics?.latest.length > 0 && (
+          <Rail title="Komik terbaru" to="/komik">
+            {comics.latest.slice(0, RAIL_SIZE).map((comic) => <ComicCard key={comic.slug} comic={comic} />)}
+          </Rail>
         )}
-      </section>
 
-      {/* ── DONGHUA Section ── */}
-      <section className="home-category-section">
-        <div className="home-category-header">
-          <h2 className="home-category-title">Donghua</h2>
-          <div className="home-category-links">
-            <Link to="/donghua-ongoing" className="home-category-link">Ongoing</Link>
-            <Link to="/donghua-completed" className="home-category-link">Completed</Link>
-            <Link to="/donghua-genres" className="home-category-link">Genres</Link>
-            <Link to="/donghua-az" className="home-category-link">A-Z</Link>
-          </div>
-        </div>
-        {donghuaOngoing.length > 0 && (
-          <div className="home-rail">
-            <div className="section-header home-rail-header"><h3 className="home-rail-title">Sedang tayang</h3><Link to="/donghua-ongoing" className="view-all">Lihat semua <Icon name="arrow-right" size={14} /></Link></div>
-            <div className="home-rail-scroll">{buildRailItems(donghuaOngoing, 'Ongoing', true)}</div>
-          </div>
-        )}
-        {donghuaCompleted.length > 0 && (
-          <div className="home-rail">
-            <div className="section-header home-rail-header"><h3 className="home-rail-title">Baru selesai</h3><Link to="/donghua-completed" className="view-all">Lihat semua <Icon name="arrow-right" size={14} /></Link></div>
-            <div className="home-rail-scroll">{buildRailItems(donghuaCompleted, 'Completed', true)}</div>
-          </div>
-        )}
-        {!donghuaOngoing.length && !donghuaCompleted.length && (
-          <p className="home-rail-empty">{donghuaData ? 'Donghua sedang tidak tersedia. Coba lagi nanti.' : 'Memuat donghua…'}</p>
-        )}
-      </section>
-
-      {/* ── KOMIK Section ── */}
-      <section className="home-category-section">
-        <div className="home-category-header">
-          <h2 className="home-category-title">Komik</h2>
-          <div className="home-category-links">
-            <Link to="/komik" className="home-category-link">Terbaru</Link>
-            <Link to="/komik/genres" className="home-category-link">Genres</Link>
-            <Link to="/komik/berwarna" className="home-category-link">Berwarna</Link>
-            <Link to="/komik/type/manga" className="home-category-link">Manga</Link>
-            <Link to="/komik/type/manhwa" className="home-category-link">Manhwa</Link>
-            <Link to="/komik/type/manhua" className="home-category-link">Manhua</Link>
-          </div>
-        </div>
-        {komikLoading ? (
-          <div className="home-rail"><p className="home-rail-empty">Memuat komik…</p></div>
-        ) : (
-          <>
-            {komikPopuler.length > 0 && (
-              <div className="home-rail">
-                <div className="section-header home-rail-header"><h3 className="home-rail-title">Populer</h3><Link to="/komik" className="view-all">Lihat semua <Icon name="arrow-right" size={14} /></Link></div>
-                <div className="home-rail-scroll">
-                  {komikPopuler.slice(0, 12).map((comic, idx) => (
-                    <div className="home-rail-card" key={comic.slug ?? idx}>
-                      <ComicCard comic={comic} />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-            {komikLatest.length > 0 && (
-              <div className="home-rail">
-                <div className="section-header home-rail-header"><h3 className="home-rail-title">Terbaru</h3><Link to="/komik" className="view-all">Lihat semua <Icon name="arrow-right" size={14} /></Link></div>
-                <div className="home-rail-scroll">
-                  {komikLatest.slice(0, 12).map((comic, idx) => (
-                    <div className="home-rail-card" key={comic.slug ?? idx}>
-                      <ComicCard comic={comic} />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-            {!komikLoading && komikLatest.length === 0 && komikPopuler.length === 0 && (
-              <div className="home-rail">
-                <p className="home-rail-empty">{komikError || 'Belum ada data komik.'}</p>
-                <div style={{ display: 'flex', justifyContent: 'center', paddingBottom: 'var(--space-4)' }}>
-                  <button type="button" className="btn btn-secondary" onClick={() => setKomikRetry((n) => n + 1)}>
-                    <Icon name="refresh" size={14} /> Muat ulang komik
-                  </button>
-                </div>
-              </div>
-            )}
-          </>
-        )}
-      </section>
-
-      {/* Schedule Summary */}
-      {days.length > 0 && (
-        <section className="section">
-          <div className="section-header"><h2 className="section-title">Jadwal tayang</h2><Link to="/schedule" className="view-all">Buka jadwal <Icon name="arrow-right" size={14} /></Link></div>
-          <div className="schedule-summary-grid">
-            {[...days].sort((a, b) => {
-              const ai = DAY_ORDER.indexOf(a.day || '');
-              const bi = DAY_ORDER.indexOf(b.day || '');
-              return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
-            }).map((row) => {
-              const count = (row.anime_list ?? row.animeList ?? []).length;
-              const todayIdx = new Date().getDay();
-              const isToday = DAY_ORDER[todayIdx] === row.day;
-              return (
-                <Link
-                  key={row.day}
-                  to="/schedule"
-                  className={`schedule-day-pill${isToday ? ' schedule-day-pill--today' : ''}`}
-                >
-                  {isToday && <span className="schedule-day-pill-dot" aria-hidden="true" />}
-                  <span className="schedule-day-pill-name">{row.day}</span>
-                  <span className="schedule-day-pill-count">{count}</span>
-                </Link>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* Top Donatur */}
-      {topDonors.length > 0 && (
-        <section className="section">
-          <div className="section-header">
-            <h2 className="section-title">Top Donatur</h2>
-            <a href="https://teer.id/anrizz" target="_blank" rel="noopener noreferrer" className="view-all">Donasi juga <Icon name="arrow-right" size={14} /></a>
-          </div>
-          <div className="donor-list">
-            {topDonors.slice(0, 5).map((donor, idx) => {
-              const rankClass = idx === 0 ? 'donor-rank--gold' : idx === 1 ? 'donor-rank--silver' : idx === 2 ? 'donor-rank--bronze' : '';
-              return (
-                <div key={`${donor.updated_at}-${idx}`} className="donor-row">
-                  <span className={`donor-rank num ${rankClass}`} aria-label={`Peringkat ${idx + 1}`}>{idx + 1}</span>
-                  <div className="donor-info">
-                    <div className="donor-name">{donor.supporter_name || 'Anonim'}</div>
-                    {donor.support_message && <div className="donor-message">&ldquo;{donor.support_message}&rdquo;</div>}
-                  </div>
-                  <div className="donor-amount">
-                    <div className="donor-quantity">{donor.quantity}× {donor.unit_name}</div>
-                    <div className="donor-rupiah">Rp {(donor.amount || 0).toLocaleString('id-ID')}</div>
-                  </div>
-                </div>
-              );
-            })}
-            <a href="https://teer.id/anrizz" target="_blank" rel="noopener noreferrer" className="donor-cta-row">
-              <span><Icon name="heart" size={16} /> Trakteer MrFunk</span>
-              <span className="donor-cta-arrow">→</span>
-            </a>
-          </div>
-        </section>
-      )}
-
-      {/* Donate band: inline, replaces timed popup */}
-      <section className="home-donate-band" aria-label="Dukung MrFunk">
-        <div className="home-donate-band-inner">
-          <Icon name="heart" size={28} className="home-donate-band-icon" />
-          <h2 className="home-donate-band-title">Dukung MrFunk</h2>
-          <p className="home-donate-band-text">Gratis selamanya. Dukungan kamu membantu biaya server.</p>
-          <a href="https://teer.id/anrizz" target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-large">
-            Trakteer Sekarang
-          </a>
-        </div>
-      </section>
-
-    </div>
+        <Link to="/acak" className="home-random">
+          <Icon name="shuffle" size={28} />
+          <span><strong>Bingung mau nonton apa?</strong> Biar kami yang pilihkan satu judul.</span>
+          <Icon name="arrow-right" size={22} />
+        </Link>
+        <Support />
+      </div>
+    </>
   );
 };
 
