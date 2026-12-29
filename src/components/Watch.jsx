@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { usePageMeta } from '../hooks/usePageMeta';
 import { useUserData } from '../hooks/useUserData';
 import { animeAPI } from '../services/api';
 import { ANIME_PROVIDERS, providerById } from '../services/details';
 import { findSameEpisode, loadEpisode } from '../services/episodes';
 import { watchPath } from '../utils/continueList';
-import { isProxied, isVideoFile, playableUrl } from '../utils/embeds';
+import { fallbackServers, isProxied, isProxiedServer, isVideoFile, playableUrl } from '../utils/embeds';
+import { parseEpisodeNumber } from '../utils/episode';
 import { animeEpisodeItems, donghuaEpisodeItems, withHistory } from '../utils/episodeItems';
 import { isJunkHistoryEntry } from '../utils/historyFactory';
 import { animeListId, markSeen, markStarted } from '../utils/myList';
@@ -24,6 +25,8 @@ import './Watch.css';
 
 const THEATER_KEY = 'mrfunk_theater';
 const OPENING_SECONDS = 85;
+// Learning a server's URL costs one request of the provider's limit.
+const MAX_SERVER_TRIES = 5;
 const PROVIDERS = [...ANIME_PROVIDERS.map((p) => p.id), 'donghua'];
 
 const SHORTCUTS = [
@@ -64,7 +67,10 @@ const registerOpen = (episode) => {
 
 const initialPlayback = ({ id, qualities, defaultUrl, ...episode }) => {
   const url = defaultUrl ? playableUrl(defaultUrl, historyOf(episode).getProgress(id)) : null;
-  const quality = qualities.find((q) => q.servers.some((s) => s.url === defaultUrl)) ?? qualities[0];
+  // Otakudesu does not say which entry its default is; it is the 480p one.
+  const quality = qualities.find((q) => q.servers.some((s) => s.url === defaultUrl))
+    ?? qualities.find((q) => q.title === '480p')
+    ?? qualities[0];
   const server = quality?.servers.find((s) => s.url === defaultUrl) ?? null;
   return { url, quality: quality?.title, server, nonce: 0, failed: false };
 };
@@ -108,6 +114,9 @@ const Episode = ({ episode }) => {
   // Bumped by every new request; answers to older ones are dropped.
   const requestSeq = useRef(0);
   const deadFrame = useRef(null);
+  // Servers and URLs opened since the visitor last chose one.
+  const tried = useRef(new Set([episode.defaultUrl]));
+  const proxyRefused = useRef(false);
   useLandscapeFullscreen();
 
   useEffect(() => () => { requestSeq.current += 1; }, []);
@@ -162,16 +171,18 @@ const Episode = ({ episode }) => {
     }
   };
 
-  /** Open a server; when it is dead, try the ones after it in the same quality. */
-  const openServer = async (server, qualityTitle) => {
+  /** Play the first server that answers. Each is tried once, so dead ones never cycle. */
+  const playFirst = async (candidates, chosen) => {
     requestSeq.current += 1;
     const seq = requestSeq.current;
-    const { servers } = qualities.find((q) => q.title === qualityTitle);
     setEnded(false);
     setNotice(null);
-    for (const candidate of servers.slice(servers.indexOf(server))) {
+    const open = candidates.filter(({ server }) => server === chosen
+      || !(tried.current.has(server) || (proxyRefused.current && isProxiedServer(server))));
+    for (const { server: candidate, quality } of open.slice(0, MAX_SERVER_TRIES)) {
+      tried.current.add(candidate);
       setPending(`Memuat server ${candidate.title}`);
-      setPlayback((p) => ({ ...p, quality: qualityTitle, server: candidate }));
+      setPlayback((p) => ({ ...p, quality, server: candidate }));
       let limited = null;
       const url = await animeAPI.resolveServerUrl(candidate.provider, candidate).catch((err) => {
         if (err.statusCode === 429) limited = err.message;
@@ -183,14 +194,22 @@ const Episode = ({ episode }) => {
         setNotice(limited);
         return;
       }
-      if (url) {
+      if (url && !tried.current.has(url)) {
+        tried.current.add(url);
         setPlayback((p) => ({ ...p, url: playableUrl(url, getStart()), nonce: p.nonce + 1, failed: false }));
         setPending(null);
         return;
       }
     }
     setPending(null);
-    setNotice('Semua server di kualitas ini gagal. Coba kualitas atau sumber lain.');
+    setNotice(provider === 'donghua'
+      ? 'Server untuk episode ini tidak bisa diputar. Coba server lain atau kembali nanti.'
+      : 'Server untuk episode ini tidak bisa diputar. Coba server atau sumber lain.');
+  };
+
+  const openServer = (server, quality) => {
+    tried.current = new Set();
+    playFirst([{ server, quality }, ...fallbackServers(qualities, quality, server)], server);
   };
 
   const switchProvider = async (target) => {
@@ -200,7 +219,7 @@ const Episode = ({ episode }) => {
     setPending(`Mencari di ${providerById(target).label}`);
     try {
       const episodeId = await findSameEpisode(target, { title, number: episode.number });
-      if (seq === requestSeq.current) navigate(watchPath(episodeId, target));
+      if (seq === requestSeq.current) navigate(watchPath(episodeId, target), { state: { title } });
     } catch (err) {
       if (seq !== requestSeq.current) return;
       setPending(null);
@@ -214,7 +233,8 @@ const Episode = ({ episode }) => {
   // ── Navigation and shortcuts ──
   const nextPath = nextId && watchPath(nextId, provider);
   const prevPath = prevId && watchPath(prevId, provider);
-  const playNext = useCallback(() => navigate(nextPath), [navigate, nextPath]);
+  const linkState = { title };
+  const playNext = useCallback(() => navigate(nextPath, { state: { title } }), [navigate, nextPath, title]);
 
   const toggleTheater = () => {
     setTheater(!theater);
@@ -229,7 +249,7 @@ const Episode = ({ episode }) => {
   const pressKey = (key, inPlayer) => {
     const run = {
       n: nextPath && playNext,
-      p: prevPath && (() => navigate(prevPath)),
+      p: prevPath && (() => navigate(prevPath, { state: linkState })),
       t: toggleTheater,
       o: controllable && (() => control('seek', OPENING_SECONDS)),
       // The player has its own bindings for these while it holds the focus.
@@ -269,10 +289,8 @@ const Episode = ({ episode }) => {
       // The dead page signals twice; act once per player instance.
       if (deadFrame.current === frameKey) return;
       deadFrame.current = frameKey;
-      // Never wrap around: a list of dead servers would cycle forever.
-      const next = servers[serverIndex + 1];
-      if (next) openServer(next, playback.quality);
-      else setNotice('Video di server ini mati. Coba server atau kualitas lain.');
+      if (msg.blocked) proxyRefused.current = true;
+      playFirst(fallbackServers(qualities, playback.quality, playback.server));
     }
   };
 
@@ -320,8 +338,8 @@ const Episode = ({ episode }) => {
       <div className="watch__main">
         <div className="player-bar">
           <div className="player-bar__group">
-            {prevPath && <Link to={prevPath} className="btn"><Icon name="arrow-left" size={18} /> Sebelumnya</Link>}
-            {nextPath && <Link to={nextPath} className="btn btn-primary">Berikutnya <Icon name="arrow-right" size={18} /></Link>}
+            {prevPath && <Link to={prevPath} state={linkState} className="btn"><Icon name="arrow-left" size={18} /> Sebelumnya</Link>}
+            {nextPath && <Link to={nextPath} state={linkState} className="btn btn-primary">Berikutnya <Icon name="arrow-right" size={18} /></Link>}
           </div>
           <div className="player-bar__group">
             {controllable && (
@@ -389,14 +407,51 @@ const Episode = ({ episode }) => {
       </div>
 
       <aside className="watch__side">
-        {items.length > 0 && <EpisodeList items={withHistory(items, opened)} currentId={id} />}
+        {items.length > 0 && <EpisodeList items={withHistory(items, opened)} currentId={id} linkState={linkState} />}
       </aside>
     </div>
   );
 };
 
+/** The same episode elsewhere, for when its own source fails. Runs on request only. */
+const OtherSources = ({ failed, title, number }) => {
+  const navigate = useNavigate();
+  const [pending, setPending] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const open = async ({ id: target, label }) => {
+    setPending(`Mencari di ${label}`);
+    setNotice(null);
+    try {
+      const id = await findSameEpisode(target, { title, number });
+      if (mounted.current) navigate(watchPath(id, target), { replace: true, state: { title } });
+    } catch (err) {
+      if (!mounted.current) return;
+      setPending(null);
+      setNotice(err.message);
+    }
+  };
+
+  return (
+    <>
+      <div className="error-actions">
+        {ANIME_PROVIDERS.filter((p) => p.id !== failed).map((p) => (
+          <button key={p.id} type="button" className="btn" disabled={Boolean(pending)} onClick={() => open(p)}>Tonton di {p.label}</button>
+        ))}
+      </div>
+      <p className="error-hint" role="status">{pending ?? notice}</p>
+    </>
+  );
+};
+
 const Watch = () => {
   const { episodeId } = useParams();
+  const { state } = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const param = searchParams.get('provider')?.toLowerCase();
@@ -434,6 +489,9 @@ const Watch = () => {
   }
   if (current.error) {
     const missing = current.error.statusCode === 404 || /tidak ditemukan/.test(current.error.message);
+    const title = state?.title ?? animeHistory.find(episodeId)?.animeTitle;
+    const number = parseEpisodeNumber(episodeId);
+    const movable = hint !== 'donghua' && title && number != null && current.error.statusCode !== 429;
     return (
       <div className="error-container main-container" role="alert">
         <div className="error-icon" aria-hidden="true"><Icon name={missing ? 'search' : 'alert'} size={28} /></div>
@@ -445,6 +503,7 @@ const Watch = () => {
             : <button type="button" className="btn btn-primary" onClick={() => setAttempt((n) => n + 1)}>Coba lagi</button>}
           <button type="button" className="btn" onClick={() => navigate(-1)}>Kembali</button>
         </div>
+        {movable && <OtherSources key={episodeId} failed={hint} title={title} number={number} />}
       </div>
     );
   }

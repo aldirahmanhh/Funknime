@@ -90,6 +90,22 @@ test('an IP-locked video falls back to the upstream page with dead-source report
   assert.match(r.body, /funknime:dead-source/);
 });
 
+test('a refused or unreachable player page tells the watch page to move on', async () => {
+  const url = 'https://desustream.info/x';
+  for (const [answer, status, blocked] of [
+    [() => new Response('no', { status: 403 }), '403', true],
+    [() => { throw new Error('timeout'); }, '0', true],
+    [() => new Response('gone', { status: 404 }), '404', false],
+  ]) {
+    upstream({ [url]: answer });
+    const r = await call(desustream, { url });
+    assert.equal(r.status, 200);
+    assert.equal(r.headers['x-upstream-status'], status);
+    assert.match(r.headers['content-type'], /text\/html/);
+    assert.ok(r.body.includes(`'funknime:dead-source', blocked: ${blocked}`), status);
+  }
+});
+
 test('dead placeholders and private video hosts produce the dead-source page', async () => {
   const url = 'https://desustream.info/x';
   for (const file of ['https://cdn.odcloud.net/', 'https://127.0.0.1/a.mp4', 'http://internal/a.mp4']) {

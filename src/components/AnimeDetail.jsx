@@ -88,13 +88,13 @@ const Detail = ({ animeId, anime, provider }) => {
           <>
             {resume
               ? <Link to={resume.to} className="btn btn-primary btn--lg"><Icon name="play" /> Lanjut {resume.label}</Link>
-              : first && <Link to={first.to} className="btn btn-primary btn--lg"><Icon name="play" /> Tonton Episode {first.number ?? 1}</Link>}
+              : first && <Link to={first.to} state={{ title: anime.title }} className="btn btn-primary btn--lg"><Icon name="play" /> Tonton Episode {first.number ?? 1}</Link>}
             <ListButton kind="anime" size="btn--lg" entry={{ id: listId, title: anime.title, poster: anime.poster, latest }} />
           </>
         )}
       />
       <div className="main-container">
-        {items.length > 0 && <EpisodeList items={withHistory(items, history)} currentId={resume?.id} />}
+        {items.length > 0 && <EpisodeList items={withHistory(items, history)} currentId={resume?.id} linkState={{ title: anime.title }} />}
         {batch.length > 0 && <BatchDownloads batch={batch} />}
         {similar.length > 0 && (
           <Rail title="Mirip dengan ini">
