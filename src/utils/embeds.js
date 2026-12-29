@@ -16,6 +16,9 @@ const isBlocked = (url) => {
   }
 };
 
+/** Hosts whose pages may not be framed at all: never offered as a server. */
+export const refusesEmbedding = (url) => /^https?:\/\/(www\.)?pixeldrain\.com\//i.test(url);
+
 export const isProxied = (url) => url.startsWith(PROXY_PATH);
 
 /** Labels of Otakudesu servers on those hosts. Their URL costs a request to learn. */

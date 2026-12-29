@@ -1,16 +1,18 @@
 import { normalizeKey } from '../utils/animeUtils.js';
+import { refusesEmbedding } from '../utils/embeds.js';
 import { episodeNumberOf, parseEpisodeNumber, stripEpisodeSuffix } from '../utils/episode.js';
 import { isJunkTitle } from '../utils/historyFactory.js';
-import { animeAPI } from './api.js';
+import { animeAPI, normalizeKompiEpisodes } from './api.js';
 import { ANIME_PROVIDERS, providerById } from './details.js';
 
 /**
  * One episode, whichever provider it came from:
  * { id, provider, title, number, animeId, animeTitle, poster, defaultUrl,
  *   qualities: [{ title, servers: [{ title, provider, url?, serverId?, href? }] }],
- *   prevId, nextId, donghuaEpisodes? }
+ *   prevId, nextId, detail?, donghuaEpisodes? }
  * Otakudesu and Samehadaku servers carry an id that their own /server endpoint
- * resolves; Stream and Donghua servers carry the URL itself.
+ * resolves; the others carry the URL itself. `detail` is set when the episode
+ * answer makes a separate detail request unnecessary.
  */
 const inlineServers = (list, provider, urlOf, titleOf) => {
   const servers = (Array.isArray(list) ? list : [])
@@ -26,6 +28,32 @@ const groupByQuality = (servers) => {
     byQuality.set(quality, [...(byQuality.get(quality) ?? []), s]);
   }
   return [...byQuality].map(([title, serverList]) => ({ title, serverList }));
+};
+
+const normalizeKompi = (id, d) => {
+  if (!d || typeof d !== 'object') return null;
+  const provider = 'animekompi';
+  // Labels arrive with leftovers like "Rumble [Setting DNS".
+  const label = (s) => String(s.name ?? '').replace(/\s*\[.*$/, '').trim();
+  const mirrors = (Array.isArray(d.mirrors) ? d.mirrors : []).filter((s) => s?.url && !refusesEmbedding(s.url));
+  const qualities = inlineServers(mirrors, provider, (s) => s.url, label);
+  const servers = qualities[0]?.servers ?? [];
+  const animeTitle = d.anime_title || stripEpisodeSuffix(d.title) || id;
+  const poster = d.anime?.poster || '';
+  return {
+    id,
+    provider,
+    title: d.title || id,
+    number: parseEpisodeNumber(d.title) ?? episodeNumberOf({ number: d.episode }) ?? parseEpisodeNumber(id),
+    animeId: d.anime_slug || id,
+    animeTitle,
+    poster,
+    qualities,
+    defaultUrl: (servers.find((s) => s.url === d.default_iframe) ?? servers[0])?.url ?? '',
+    prevId: d.prev_episode || null,
+    nextId: d.next_episode || null,
+    detail: { title: animeTitle, poster, episodeList: normalizeKompiEpisodes(d.episode_list) },
+  };
 };
 
 const normalizeAnime = (provider, id, d) => {
@@ -91,19 +119,23 @@ const normalizeDonghua = (id, d) => {
   };
 };
 
-export const normalizeEpisode = (provider, id, body) =>
-  (provider === 'donghua' ? normalizeDonghua(id, body) : normalizeAnime(provider, id, body?.data));
+export const normalizeEpisode = (provider, id, body) => {
+  if (provider === 'donghua') return normalizeDonghua(id, body);
+  if (provider === 'animekompi') return normalizeKompi(id, body?.data);
+  return normalizeAnime(provider, id, body?.data);
+};
 
 const isPlayable = (episode) => Boolean(episode && (episode.defaultUrl || episode.qualities.length > 0));
 const ANIME_IDS = ANIME_PROVIDERS.map((p) => p.id);
 
 /**
  * Providers to ask, in order. An anime hint never reaches the donghua endpoint:
- * its stub answers could win over the real episode.
+ * its stub answers could win over the real episode. Of the others only
+ * Animekompi names episodes the way the donghua provider does.
  */
 export const providerOrder = (episodeId, hint) => {
   if (ANIME_IDS.includes(hint)) return [hint, ...ANIME_IDS.filter((p) => p !== hint)];
-  if (hint === 'donghua' || /-subtitle-indonesia$/.test(episodeId)) return ['donghua', ...ANIME_IDS];
+  if (hint === 'donghua' || /-subtitle-indonesia$/.test(episodeId)) return ['donghua', 'animekompi'];
   return ANIME_IDS;
 };
 
@@ -121,7 +153,7 @@ export const loadEpisode = async (episodeId, hint) => {
       if (episode) return episode;
     } catch (err) {
       // The id belongs to the hinted provider. While that one is down, the
-      // others would only answer an id they do not know, at the cost of two
+      // others would only answer an id they do not know, at the cost of more
       // requests and the real reason.
       if (err.statusCode === 429 || (provider === hint && err.statusCode !== 404)) throw err;
       if (!failure || failure.statusCode === 404) failure = err;

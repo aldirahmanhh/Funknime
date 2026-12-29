@@ -22,13 +22,13 @@ test('an outage of the hinted provider is reported as is, without asking the oth
 test('an unknown id is still looked up on the other providers', async () => {
   const asked = answerWith(() => 404);
   await assert.rejects(loadEpisode('y-episode-1', 'otakudesu'), (e) => e.statusCode === 404);
-  assert.equal(asked.length, 3);
+  assert.equal(asked.length, 4);
 });
 
 test('an anime link never asks the donghua endpoint', () => {
-  assert.deepEqual(providerOrder('naruto-episode-1', 'samehadaku'), ['samehadaku', 'otakudesu', 'stream']);
+  assert.deepEqual(providerOrder('naruto-episode-1', 'samehadaku'), ['samehadaku', 'otakudesu', 'animekompi', 'stream']);
   assert.equal(providerOrder('naruto-episode-1', null).includes('donghua'), false);
-  assert.equal(providerOrder('btth-episode-1-subtitle-indonesia', null)[0], 'donghua');
+  assert.deepEqual(providerOrder('btth-episode-1-subtitle-indonesia', null), ['donghua', 'animekompi']);
 });
 
 test('the tutorial stub for unknown donghua slugs is not an episode', () => {
@@ -53,6 +53,26 @@ test('episodes of every provider get the same shape', () => {
   assert.equal(otakudesu.animeTitle, 'Show');
   assert.equal(otakudesu.prevId, 'o1');
   assert.deepEqual(otakudesu.qualities.map((q) => q.title), ['480p']);
+});
+
+test('an Animekompi episode brings its own detail and skips servers that refuse framing', () => {
+  const episode = normalizeEpisode('animekompi', 'show-episode-2', { data: {
+    title: 'Show Episode 2', episode: '2', anime_slug: 'show', anime_title: 'Show',
+    prev_episode: 'show-episode-1', next_episode: null,
+    default_iframe: 'https://pixeldrain.com/u/x',
+    mirrors: [
+      { name: 'Pixel HD', url: 'https://pixeldrain.com/u/x' },
+      { name: 'Rumble [Setting DNS', url: 'https://rumble.com/embed/v1/' },
+      { name: 'OK.ru', url: 'https://ok.ru/videoembed/1' },
+    ],
+    anime: { poster: 'https://p/show.jpg' },
+    episode_list: [{ title: null, slug: 'show-episode-1', number: 1 }, { title: 'Show Episode 2', slug: 'show-episode-2', number: 2 }],
+  } });
+  assert.deepEqual(episode.qualities[0].servers.map((s) => s.title), ['Rumble', 'OK.ru']);
+  assert.equal(episode.defaultUrl, 'https://rumble.com/embed/v1/');
+  assert.deepEqual([episode.number, episode.animeId, episode.prevId, episode.nextId], [2, 'show', 'show-episode-1', null]);
+  assert.equal(episode.detail.poster, 'https://p/show.jpg');
+  assert.deepEqual(animeEpisodeItems(episode.detail.episodeList, 'animekompi').map((i) => [i.number, i.title]), [[1, 'Episode 1'], [2, 'Show Episode 2']]);
 });
 
 test('title matching tolerates season naming but not other shows', () => {

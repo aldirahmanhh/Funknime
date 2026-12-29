@@ -47,7 +47,10 @@ Operational notes for OpenCode sessions on this repo.
 - `src/navigation.js` — the site map used by header, phone menu and footer.
 - `src/services/details.js` / `episodes.js` — the anime provider list, detail
   fallback, one episode model for all providers, provider switching. `Watch.jsx`
-  only renders; keep provider quirks out of it.
+  only renders; keep provider quirks out of it. Animekompi is the only source
+  with both anime and donghua, so it is the fallback for donghua. Everything
+  opened through it is stored as anime. Its Pixeldrain mirrors are dropped:
+  that host refuses to be framed.
 - `src/services/http.js` — the only fetch layer: two-layer cache (memory +
   localStorage under `fnk_cache_` keys), in-flight dedupe, global rate limiter
   (20 req/min, 25 for `{ priority: true }`, 10 for `{ background: true }`),

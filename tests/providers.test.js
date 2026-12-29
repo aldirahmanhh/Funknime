@@ -1,16 +1,41 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  normalizeComicChapter, normalizeComicDetail, normalizeComicPage, normalizeStreamDetail, slugFromUrl,
+  normalizeComicChapter, normalizeComicDetail, normalizeComicPage, normalizeKompiDetail, normalizeKompiSearch,
+  normalizeStreamDetail, slugFromUrl,
 } from '../src/services/api.js';
 import { episodeNumberOf, parseEpisodeNumber } from '../src/utils/episode.js';
 import { createMergedPager } from '../src/utils/mergedPager.js';
-import { mergeAnimeLists } from '../src/utils/animeUtils.js';
+import { addUnlisted, mergeAnimeLists } from '../src/utils/animeUtils.js';
 import { comicImageSources, sizedCover } from '../src/utils/comicImage.js';
 import { posterPlaceholder } from '../src/utils/imageOptim.js';
 import { applyDonghuaPosters } from '../src/utils/donghuaPosters.js';
 import { createMatcher, parseTitle } from '../scripts/donghuaMatch.mjs';
 import { resolveMeta } from '../src/utils/seo.js';
+
+test('Animekompi detail drops the batch archive and speaks the common shape', () => {
+  const { data } = normalizeKompiDetail({ data: {
+    title: 'Show', rating: '8.1', season: 'Fall', year: 2026, genres: [{ name: 'Action', slug: 'action' }], synopsis: 'S',
+    episodes: [
+      { num: '0', title: 'Download Batch Show', slug: 'show-batch-sub-indo' },
+      { num: '1', title: 'Show Episode 01', slug: 'show-episode-01', date: '2026-10-08T20:00:00.000Z' },
+    ],
+  } });
+  assert.deepEqual(data.episodeList, [{ title: 'Show Episode 01', eps: '1', date: '9 Okt 2026', episodeId: 'show-episode-01' }]);
+  assert.equal(data.aired, 'Fall 2026');
+  assert.deepEqual(data.genreList, [{ title: 'Action' }]);
+  // Unknown titles must stay recognisable as such.
+  assert.equal(normalizeKompiDetail({ data: null }).data, null);
+});
+
+test('Animekompi search results only add titles the others lack', () => {
+  const { animeList } = normalizeKompiSearch({ data: [
+    { slug: 'a', title: 'Alpha', genres: [{ slug: 'action' }] },
+    { slug: 'b', title: 'Beta', genres: [{ slug: 'donghua' }] },
+  ] }).data;
+  assert.deepEqual(animeList.map((a) => a.isDonghua), [false, true]);
+  assert.deepEqual(addUnlisted([{ title: ' alpha ', provider: 'otakudesu' }], animeList).map((a) => a.provider), ['otakudesu', 'animekompi']);
+});
 
 test('chapter slugs leaked as source URLs become plain slugs', () => {
   assert.equal(slugFromUrl('https:/bacakomik.cx/nano-machine-chapter-343/'), 'nano-machine-chapter-343');
