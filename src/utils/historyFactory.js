@@ -1,206 +1,99 @@
-/**
- * Generic localStorage history factory.
- * Encapsulates the exact pattern from watchHistory.js for reuse across
- * anime/donghua/komik history stores.
- */
+import { markRemoved, readList, writeJSON } from './storage.js';
 
-const DEFAULT_MAX_ITEMS = 100;
-
-/**
- * Format seconds to mm:ss or hh:mm:ss
- * @param {number} seconds
- * @returns {string|null}
- */
+/** Seconds as m:ss or h:mm:ss; null when there is nothing to show. */
 export const formatTime = (seconds) => {
-  if (!seconds || seconds <= 0) return null;
+  if (!(seconds > 0)) return null;
   const s = Math.floor(seconds);
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
-  const sec = s % 60;
-  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
-  return `${m}:${String(sec).padStart(2, '0')}`;
+  const sec = String(s % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 };
 
 /**
- * Junk-title guard. Provider scrapes occasionally leak non-episode posts
- * (e.g. "Tutorial Cara Melewati Shortlink di sankanime", "[ADS]" stubs)
- * into episode lists / episode payloads. Saving those pollutes watch
- * history with items the user never actually watched, so they must be
- * filtered at write time, at read time (self-heal), and from episode lists.
+ * Providers leak posts that are not episodes into their lists: shortlink
+ * tutorials, "[ADS]" stubs, hiatus announcements.
  */
-const JUNK_TITLE_PATTERN = /shortlink|melewati|\[ads\]/i;
+const JUNK_TITLE_PATTERN = /shortlink|melewati|\[ads\]|\bhiatus\b|tayang kembali/i;
+export const isJunkTitle = (title) => typeof title === 'string' && JUNK_TITLE_PATTERN.test(title);
 
-/**
- * @param {string} title
- * @returns {boolean} true when the title looks like a scraped non-episode post
- */
-export const isJunkTitle = (title) =>
-  typeof title === 'string' && JUNK_TITLE_PATTERN.test(title);
-
-/**
- * @param {Object} item - history entry
- * @returns {boolean} true when the entry is missing identity or has a junk title
- */
+/** True when the entry has no identity, no title, or a junk title. */
 export const isJunkHistoryEntry = (item) => {
   if (!item || typeof item !== 'object') return true;
-  const hasId = Boolean(item.animeId || item.episodeId || item.komikSlug || item.chapterSlug);
-  if (!hasId) return true;
+  if (!(item.animeId || item.episodeId || item.komikSlug || item.chapterSlug)) return true;
   const title = `${item.animeTitle || item.komikTitle || ''} ${item.episodeTitle || item.chapterTitle || ''}`;
-  if (!title.trim()) return true;
-  return isJunkTitle(title);
+  return !title.trim() || isJunkTitle(title);
 };
 
 /**
- * Create a history store instance.
- * @param {string} key - localStorage key
- * @param {number} [max=100] - maximum items to keep
- * @param {Object} [opts={}] - options
- * @param {string} [opts.migrateFrom] - old key to migrate from (one-time)
- * @param {string} [opts.idField='episodeId'] - field name for unique identifier
- * @returns {Object} store API
+ * localStorage history, newest first.
+ * @param {string} key
+ * @param {number} [max=100]
+ * @param {{ migrateFrom?: string, idField?: string }} [options]
  */
-export const createHistoryStore = (key, max = DEFAULT_MAX_ITEMS, opts = {}) => {
-  const { migrateFrom, idField = 'episodeId' } = opts;
-  const MAX_ITEMS = max;
-  const STORAGE_KEY = key;
+export const createHistoryStore = (key, max = 100, { migrateFrom, idField = 'episodeId' } = {}) => {
+  const save = (list) => writeJSON(key, list.slice(0, max));
+
+  const migrate = () => {
+    try {
+      const old = window.localStorage.getItem(migrateFrom);
+      if (!old) return;
+      window.localStorage.setItem(key, old);
+      window.localStorage.removeItem(migrateFrom);
+    } catch { /* storage unavailable: nothing to migrate */ }
+  };
 
   const getHistory = () => {
-    if (typeof window === 'undefined') return [];
-    try {
-      // One-time migration from old key
-      if (migrateFrom) {
-        const old = window.localStorage.getItem(migrateFrom);
-        if (old) {
-          window.localStorage.setItem(STORAGE_KEY, old);
-          window.localStorage.removeItem(migrateFrom);
-        }
-      }
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
+    if (migrateFrom) migrate();
+    return readList(key).filter((item) => !isJunkHistoryEntry(item));
   };
+  const find = (id) => getHistory().find((h) => h[idField] === id) ?? null;
 
-  const _save = (history) => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(history));
-    } catch {
-      // Ignore localStorage errors (quota, privacy mode)
-    }
-  };
-
-  /**
-   * Add or update history entry.
-   * If the item already exists (by idField), MERGE preserving currentTime/duration.
-   * @param {Object} item - history item with idField
-   */
+  /** Add an entry or move it to the top. Known progress and poster are kept. */
   const addToHistory = (item) => {
-    if (typeof window === 'undefined' || !item?.[idField]) return;
-    try {
-      const history = getHistory();
-      const existingIdx = history.findIndex((h) => h[idField] === item[idField]);
-
-      if (existingIdx >= 0) {
-        // Merge: keep existing progress, update metadata
-        const existing = history[existingIdx];
-        history.splice(existingIdx, 1); // remove from old position
-        history.unshift({
-          ...existing,
-          ...item,
-          // PRESERVE progress if already saved
-          currentTime: existing.currentTime || item.currentTime || 0,
-          duration: existing.duration || item.duration || 0,
-          timestamp: Date.now(),
-        });
-      } else {
-        history.unshift({
-          ...item,
-          currentTime: item.currentTime || 0,
-          duration: item.duration || 0,
-          timestamp: Date.now(),
-        });
-      }
-
-      _save(history.slice(0, MAX_ITEMS));
-    } catch {
-      // Ignore errors
-    }
+    if (!item?.[idField]) return;
+    const list = getHistory();
+    const known = list.find((h) => h[idField] === item[idField]);
+    save([{
+      ...known,
+      ...item,
+      poster: item.poster || known?.poster || '',
+      currentTime: known?.currentTime || item.currentTime || 0,
+      duration: known?.duration || item.duration || 0,
+      timestamp: Date.now(),
+    }, ...list.filter((h) => h !== known)]);
   };
 
-  /**
-   * Update progress for an item by idField.
-   * Saves currentTime + duration (floored).
-   * @param {string} id - item identifier
-   * @param {number} currentTime - current playback position in seconds
-   * @param {number} [duration] - total duration in seconds
-   */
   const updateProgress = (id, currentTime, duration) => {
-    if (typeof window === 'undefined' || !id || !currentTime) return;
-    try {
-      const history = getHistory();
-      const idx = history.findIndex((h) => h[idField] === id);
-      if (idx >= 0) {
-        history[idx].currentTime = Math.floor(currentTime);
-        history[idx].duration = Math.floor(duration || 0);
-        history[idx].lastWatched = Date.now();
-        _save(history);
-      }
-    } catch {
-      // Ignore errors
-    }
+    if (!id || !currentTime) return;
+    const list = getHistory();
+    const item = list.find((h) => h[idField] === id);
+    if (!item) return;
+    item.currentTime = Math.floor(currentTime);
+    item.duration = Math.floor(duration || 0);
+    item.lastWatched = Date.now();
+    save(list);
   };
 
-  /**
-   * Get saved progress for an item (returns seconds or 0)
-   * @param {string} id - item identifier
-   * @returns {number}
-   */
-  const getProgress = (id) => {
-    if (typeof window === 'undefined' || !id) return 0;
-    try {
-      const history = getHistory();
-      const item = history.find((h) => h[idField] === id);
-      return item?.currentTime || 0;
-    } catch {
-      return 0;
-    }
+  const getProgress = (id) => find(id)?.currentTime ?? 0;
+
+  /** New poster for every matching entry. Order and dates stay as they are. */
+  const replacePoster = (matches, poster) => {
+    const list = getHistory();
+    if (list.some(matches)) save(list.map((h) => (matches(h) ? { ...h, poster } : h)));
   };
 
-  /**
-   * Remove entries matching a predicate (e.g. self-heal junk entries).
-   * @param {(item: Object) => boolean} predicate - return true to REMOVE
-   */
-  const purgeEntries = (predicate) => {
-    if (typeof window === 'undefined' || typeof predicate !== 'function') return 0;
-    try {
-      const history = getHistory();
-      const clean = history.filter((h) => !predicate(h));
-      const removed = history.length - clean.length;
-      if (removed > 0) _save(clean);
-      return removed;
-    } catch {
-      return 0;
-    }
+  /** Remove every entry for which `matches(entry)` is true. */
+  const removeWhere = (matches) => {
+    const list = getHistory();
+    list.filter(matches).forEach((h) => markRemoved(key, h[idField]));
+    save(list.filter((h) => !matches(h)));
   };
 
-  /**
-   * Clear all history for this store
-   */
   const clearHistory = () => {
-    if (typeof window === 'undefined') return;
-    window.localStorage.removeItem(STORAGE_KEY);
+    markRemoved(key, '*');
+    save([]);
   };
 
-  return {
-    getHistory,
-    addToHistory,
-    updateProgress,
-    getProgress,
-    clearHistory,
-    purgeEntries,
-    formatTime,
-  };
+  return { getHistory, find, addToHistory, updateProgress, getProgress, replacePoster, removeWhere, clearHistory };
 };

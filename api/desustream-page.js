@@ -11,17 +11,43 @@
  * Usage: GET /api/desustream-page?url=<encoded-desustream-embed-url>
  */
 
-const ALLOWED_HOSTS = new Set([
-  'desustream.com',
-  'desustream.net',
-  'desustream.info',
-  'desustream.me',
-]);
+import { firstParam, matchesHost, readCapped, safeFetch } from './_lib/safeFetch.js';
+
+const ALLOWED_HOSTS = ['desustream.com', 'desustream.net', 'desustream.info', 'desustream.me'];
+const isAllowed = (url) => matchesHost(url.hostname, ALLOWED_HOSTS);
+
+// This endpoint serves third-party HTML from our own domain. The CSP
+// `sandbox` directive gives the document an opaque origin, so its scripts can
+// never read our localStorage, cookies or parent DOM. This holds even when the
+// URL is opened directly. Never add allow-same-origin here.
+const PAGE_CSP = [
+  'sandbox allow-scripts',
+  "default-src 'none'",
+  "script-src https: blob: 'unsafe-inline' 'unsafe-eval'",
+  "style-src https: 'unsafe-inline'",
+  'img-src https: data: blob:',
+  'media-src https: data: blob:',
+  "connect-src 'self' https:",
+  'font-src https: data:',
+  'worker-src blob:',
+  'frame-src https:',
+  "frame-ancestors 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join('; ');
+
+const sendHtml = (res, html) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Content-Security-Policy', PAGE_CSP);
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  return res.status(200).send(html);
+};
 
 const FETCH_TIMEOUT_MS = 9000;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 
-// Server-side reachability probe: header-only, never downloads video bytes
+// Server-side reachability probe: asks for one byte, never downloads video bytes
 // through the function. Keeps the proxy response fast on serverless.
 const PROBE_TIMEOUT_MS = 4000;
 const PROBE_UA =
@@ -45,47 +71,21 @@ const getBaseDir = (pageUrl) => {
   }
 };
 
+// Ordered by reliability: a real media file in the playerjs config first, then
+// any playerjs file, odcdn's lazy `videoURL`, and plain <source>/<video> tags.
+const VIDEO_URL_PATTERNS = [
+  /file\s*:\s*["'](https?:\/\/[^"'\s<>]+\.(?:mp4|m3u8)(?:\?[^"'\s<>]*)?)["']/i,
+  /file\s*:\s*["'](https?:\/\/[^"'\s<>]+)["']/i,
+  /videoURL\s*=\s*["'](https?:\/\/[^"'\s<>]+)["']/i,
+  /<source[^>]+src=["'](https?:\/\/[^"'\s<>]+)["']/i,
+  /<video[^>]+src=["'](https?:\/\/[^"'\s<>]+)["']/i,
+];
+
 const extractDirectVideoUrl = (html) => {
-  if (!html) return null;
-
-  // Pattern 1: playerjs config object file: "https://...mp4" or 'https://...'
-  const mFile =
-    html.match(/file\s*:\s*["'](https?:\/\/[^"'\s<>]+\.(?:mp4|m3u8)(?:\?[^"'\s<>]*)?)["']/i) ||
-    html.match(/file\s*:\s*["'](https?:\/\/[^"'\s<>]+)["']/i);
-  if (mFile && !mFile[1].includes('playerjs.js')) {
-    return unescapeHtml(mFile[1]);
+  for (const pattern of VIDEO_URL_PATTERNS) {
+    const found = html.match(pattern)?.[1];
+    if (found && !found.includes('playerjs.js')) return unescapeHtml(found);
   }
-
-  // Pattern 2: videoURL = "https://..."
-  const mVideoURL = html.match(/videoURL\s*=\s*["'](https?:\/\/[^"'\s<>]+)["']/i);
-  if (mVideoURL) {
-    return unescapeHtml(mVideoURL[1]);
-  }
-
-  // Pattern 3: <source src="https://...">
-  const mSource = html.match(/<source[^>]+src=["'](https?:\/\/[^"'\s<>]+)["']/i);
-  if (mSource) {
-    return unescapeHtml(mSource[1]);
-  }
-
-  // Pattern 4: <video src="https://...">
-  const mVideo = html.match(/<video[^>]+src=["'](https?:\/\/[^"'\s<>]+)["']/i);
-  if (mVideo) {
-    return unescapeHtml(mVideo[1]);
-  }
-
-  // Pattern 5: lazy odcdn pages — videoURL = "https://..."
-  const mLazy = html.match(/videoURL\s*=\s*["'](https?:\/\/[^"'\s<>]+)["']/i);
-  if (mLazy) {
-    return unescapeHtml(mLazy[1]);
-  }
-
-  // Pattern 6: playerjs config — file:"https://..." (arcg pages)
-  const mPlayerjs = html.match(/file\s*:\s*["'](https?:\/\/[^"'\s<>]+)["']/i);
-  if (mPlayerjs) {
-    return unescapeHtml(mPlayerjs[1]);
-  }
-
   return null;
 };
 
@@ -100,6 +100,8 @@ const isDeadVideoUrl = (url) => {
   if (s === '' || s.endsWith('token=')) return true;
   try {
     const u = new URL(s);
+    // Scraped from third-party HTML: only probe public https hosts.
+    if (u.protocol !== 'https:' || !/\.[a-z]{2,}$/i.test(u.hostname)) return true;
     const path = u.pathname.replace(/\/+$/, '');
     if (path === '' || path === '/download/.mp4') return true;
     if ((u.hostname === 'cdn.odcloud.net' || u.hostname.endsWith('.odcloud.net')) && path === '') return true;
@@ -144,6 +146,24 @@ const renderDeadSourceHtml = () =>
   </script>
 </body>
 </html>`;
+
+// Lets the watch page seek and pause this player, and forwards its shortcuts
+// while the focus is in here. Only the embedding page is obeyed.
+const REMOTE_CONTROL = `function remoteControl(getVideo) {
+  addEventListener('message', function (e) {
+    var v = getVideo(), cmd = e.data;
+    if (e.source !== parent || !v || !cmd || cmd.type !== 'funknime:command') return;
+    if (cmd.action === 'seek' && isFinite(cmd.by)) {
+      v.currentTime = Math.max(0, Math.min(v.currentTime + cmd.by, v.duration || Infinity));
+    } else if (cmd.action === 'toggle') {
+      if (v.paused) v.play().catch(function () {}); else v.pause();
+    }
+  });
+  addEventListener('keydown', function (e) {
+    if (e.ctrlKey || e.metaKey || e.altKey || !/^[npto]$/i.test(e.key)) return;
+    parent.postMessage({ type: 'funknime:key', key: e.key }, location.origin);
+  });
+}`;
 
 const renderVideoPlayerHtml = (videoUrl) => {
   const safeUrl = videoUrl.replace(/"/g, '&quot;');
@@ -238,12 +258,28 @@ const renderVideoPlayerHtml = (videoUrl) => {
   <button id="bigplay" aria-label="Putar video"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
   <button id="unmute">Aktifkan suara</button>
   <script>
+    ${REMOTE_CONTROL}
     (function() {
       var v = document.getElementById('player');
       var boot = document.getElementById('boot');
       var big = document.getElementById('bigplay');
       var unb = document.getElementById('unmute');
       if (!v) return;
+      var params = new URLSearchParams(window.location.search);
+      var startAt = Number(params.get('t')) || 0;
+      var tell = function(type, extra) {
+        var msg = { type: type };
+        for (var k in extra) msg[k] = extra[k];
+        try { window.parent.postMessage(msg, window.location.origin); } catch (e) {}
+      };
+      var lastReport = 0;
+      var report = function(force) {
+        var now = Date.now();
+        if (!force && now - lastReport < 5000) return;
+        if (!(v.currentTime > 5)) return;
+        lastReport = now;
+        tell('funknime:progress', { time: v.currentTime, duration: v.duration || 0 });
+      };
       var gotMeta = false;
       var everPlayed = false;
       var finished = false;
@@ -255,10 +291,8 @@ const renderVideoPlayerHtml = (videoUrl) => {
         finished = true;
         showBig(false);
         showUnb(false);
-        try { window.parent.postMessage({ type: 'funknime:dead-source' }, window.location.origin); } catch (e) {}
-        setTimeout(function() {
-          try { window.parent.postMessage({ type: 'funknime:dead-source' }, window.location.origin); } catch (e) {}
-        }, 1500);
+        tell('funknime:dead-source');
+        setTimeout(function() { tell('funknime:dead-source'); }, 1500);
         if (boot) {
           boot.innerHTML = '<p>Sumber video mati. Beralih ke server lain…</p>';
           boot.style.display = 'flex';
@@ -269,9 +303,9 @@ const renderVideoPlayerHtml = (videoUrl) => {
       // the raw page itself) mean a dead source: auto-advance instead.
       var goRawOrDead = function() {
         if (finished) return;
-        var cur = window.location.href;
-        if (cur.indexOf('raw=1') === -1) {
-          window.location.replace(cur + (cur.indexOf('?') === -1 ? '?' : '&') + 'raw=1');
+        if (params.get('raw') !== '1') {
+          params.set('raw', '1');
+          window.location.replace(window.location.pathname + '?' + params.toString());
         } else {
           signalDead();
         }
@@ -320,6 +354,14 @@ const renderVideoPlayerHtml = (videoUrl) => {
       };
       v.addEventListener('canplay', ready);
       v.addEventListener('loadedmetadata', ready);
+      remoteControl(function() { return v; });
+      v.addEventListener('loadedmetadata', function() {
+        tell('funknime:ready');
+        if (startAt > 5 && !(startAt > v.duration - 10)) v.currentTime = startAt;
+      });
+      v.addEventListener('timeupdate', function() { report(false); });
+      v.addEventListener('pause', function() { report(true); });
+      v.addEventListener('ended', function() { report(true); tell('funknime:ended'); });
       v.addEventListener('playing', function() {
         everPlayed = true;
         hideBoot();
@@ -365,7 +407,13 @@ const renderVideoPlayerHtml = (videoUrl) => {
 const fetchShim = (embedUrl) => {
   const proxyBase = `/api/desustream-page?url=${encodeURIComponent(embedUrl)}`;
   return (
-    `<script>(function(){var PB=${JSON.stringify(proxyBase)};` +
+    `<script>(function(){` +
+    // Storage and cookies throw in a sandboxed document; upstream players
+    // expect them to exist, so give them inert in-memory versions.
+    `var mem=function(){var m={};return{getItem:function(k){return k in m?m[k]:null;},setItem:function(k,v){m[k]=String(v);},removeItem:function(k){delete m[k];},clear:function(){m={};}};};` +
+    `['localStorage','sessionStorage'].forEach(function(n){try{Object.defineProperty(window,n,{value:mem()});}catch(e){}});` +
+    `try{Object.defineProperty(document,'cookie',{get:function(){return'';},set:function(){}});}catch(e){}` +
+    `var PB=${JSON.stringify(proxyBase)};` +
     `function fix(u){if(typeof u==='string'&&u.indexOf('mode=json')!==-1){` +
     `var q=u.indexOf('?');var qs=q!==-1?u.slice(q+1):'mode=json';` +
     `return PB+'&'+qs;}` +
@@ -393,14 +441,46 @@ const absolutizeAssets = (html, baseDir) => {
   );
 };
 
+// The upstream page knows nothing about our player protocol. Media events do
+// not bubble but can be captured, which covers any player built on <video>.
+const DEAD_GRACE_MS = 6000;
+const mediaBridge = `<script>${REMOTE_CONTROL}
+(function(){
+  var startAt = Number(new URLSearchParams(location.search).get('t')) || 0;
+  var last = 0, started = false, timer = null, video = null;
+  remoteControl(function () { return video; });
+  function tell(type, v) {
+    parent.postMessage({ type: type, time: v ? v.currentTime : 0, duration: v ? v.duration || 0 : 0 }, location.origin);
+  }
+  function on(name, fn) {
+    document.addEventListener(name, function (e) { fn(e.target); }, true);
+  }
+  function progress(v) { if (v.currentTime > 5) { last = Date.now(); tell('funknime:progress', v); } }
+  on('loadedmetadata', function (v) {
+    started = true;
+    video = v;
+    tell('funknime:ready');
+    if (startAt > 5 && startAt < v.duration - 10) v.currentTime = startAt;
+    startAt = 0;
+  });
+  on('timeupdate', function (v) { if (Date.now() - last > 5000) progress(v); });
+  on('pause', progress);
+  on('ended', function (v) { progress(v); tell('funknime:ended', v); });
+  // The page may still refresh its own URL after an error, so wait first.
+  on('error', function (el) {
+    if (started || timer || !/^(VIDEO|SOURCE)$/.test(el.tagName)) return;
+    timer = setTimeout(function () { timer = null; if (!started) tell('funknime:dead-source'); }, ${DEAD_GRACE_MS});
+  });
+})();</script>`;
+
 const injectFallbacks = (html, embedUrl) => {
   const shim = fetchShim(embedUrl);
   // No <base> tag: it hijacks the page's own relative fetch(`?mode=json`)
   // resolution. Relative assets are already absolutized by
   // absolutizeAssets, and the shim rewrites refresh calls absolutely.
   const darkStyle =
-    '<style>html,body{background-color:#000000!important;color:#ffffff!important;margin:0!important;padding:0!important;width:100%!important;height:100%!important;overflow:hidden!important;}#playerjs,.video-container,video{background-color:#000000!important;}</style>';
-  const injections = `${darkStyle}${shim}`;
+    '<style>html,body{background-color:#000000!important;color:#ffffff!important;margin:0!important;padding:0!important;width:100%!important;height:100%!important;overflow:hidden!important;}#playerjs,.video-container,video{background-color:#000000!important;}body>video{width:100%;height:100%;}</style>';
+  const injections = `${darkStyle}${mediaBridge}${shim}`;
 
   if (/<head[^>]*>/i.test(html)) {
     return html.replace(/<head[^>]*>/i, (m) => `${m}${injections}`);
@@ -409,103 +489,54 @@ const injectFallbacks = (html, embedUrl) => {
 };
 
 async function fetchUpstream(url, referer) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
   try {
-    const res = await fetch(url, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        Accept: 'text/html,application/json,*/*;q=0.8',
-        Referer: referer,
-      },
-      signal: ctrl.signal,
+    const res = await safeFetch(new URL(url), {
+      isAllowed,
+      timeoutMs: FETCH_TIMEOUT_MS,
+      headers: { 'User-Agent': PROBE_UA, Accept: 'text/html,application/json,*/*;q=0.8', Referer: referer },
     });
     if (!res.ok) return null;
-    const buf = await res.arrayBuffer();
-    if (buf.byteLength > MAX_BODY_BYTES) return null;
-    return Buffer.from(buf).toString('utf8');
+    return (await readCapped(res, MAX_BODY_BYTES))?.toString('utf8') ?? null;
   } catch {
-    // Network or abort error: caller handles null by returning 502.
+    // Network error, timeout or blocked redirect: caller answers 502.
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
 // A dead/slow video source (expired or IP-locked googlevideo URL, stalled
 // archive.org file) would buffer forever in <video> because stalls never fire
-// `error`. This header-only check keeps dead sources on the upstream player
+// `error`. This one-byte check keeps dead sources on the upstream player
 // fallback instead. Returns true when the source answers 200/206.
 async function probeVideoSource(videoUrl, referer) {
   try {
-    const head = await fetch(videoUrl, {
-      method: 'HEAD',
-      headers: { 'User-Agent': PROBE_UA, Referer: referer },
+    // Ranged GET, not HEAD: IP-locked googlevideo URLs can accept HEAD and
+    // still refuse the actual read.
+    const range = await fetch(videoUrl, {
+      headers: { 'User-Agent': PROBE_UA, Referer: referer, Range: 'bytes=0-0' },
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
       redirect: 'follow',
     });
-    if (head.status === 200 || head.status === 206) return true;
-    // Some hosts refuse HEAD; try one 1-byte range GET before giving up.
-    if (head.status === 403 || head.status === 405) {
-      const range = await fetch(videoUrl, {
-        headers: { 'User-Agent': PROBE_UA, Referer: referer, Range: 'bytes=0-0' },
-        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-        redirect: 'follow',
-      });
-      await range.arrayBuffer().catch(() => null);
-      return range.status === 200 || range.status === 206;
-    }
-    return false;
+    // A host that ignores Range would stream the whole file: never read it.
+    await range.body?.cancel();
+    return range.status === 200 || range.status === 206;
   } catch {
     /* Timeout/network error means unusable source; caller serves upstream fallback. */
     return false;
   }
 }
 
-const urlFromReferer = (req) => {
-  try {
-    const ref = req.headers?.referer || req.headers?.referrer || '';
-    if (!ref) return null;
-    return new URL(ref, 'http://127.0.0.1').searchParams.get('url');
-  } catch {
-    // Invalid referer header: ignored, caller returns 400 for missing url.
-    return null;
-  }
-};
-
 export default async function handler(req, res) {
-  if (req.method !== 'GET') {
-    res.setHeader('Content-Type', 'application/json');
-    return res.status(405).json({ error: 'Method not allowed' });
-  }
-
-  const rawUrl = (req.query?.url || urlFromReferer(req) || '').trim();
-  if (!rawUrl) {
-    res.setHeader('Content-Type', 'application/json');
-    return res.status(400).json({ error: 'Missing url parameter' });
-  }
+  if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
 
   let parsed;
   try {
-    parsed = new URL(rawUrl);
+    parsed = new URL(firstParam(req.query?.url));
   } catch {
-    res.setHeader('Content-Type', 'application/json');
     return res.status(400).json({ error: 'Invalid url parameter' });
   }
-
-  if (parsed.protocol !== 'https:') {
-    res.setHeader('Content-Type', 'application/json');
-    return res.status(400).json({ error: 'Only https URLs allowed' });
-  }
-
-  const host = parsed.hostname.toLowerCase();
-  const allowed =
-    ALLOWED_HOSTS.has(host) ||
-    Array.from(ALLOWED_HOSTS).some((h) => host.endsWith(`.${h}`));
-  if (!allowed) {
-    logError('Blocked hostname:', host);
-    res.setHeader('Content-Type', 'application/json');
+  if (parsed.protocol !== 'https:') return res.status(400).json({ error: 'Only https URLs allowed' });
+  if (!isAllowed(parsed)) {
+    logError('Blocked hostname:', parsed.hostname);
     return res.status(403).json({ error: 'Host not allowed' });
   }
 
@@ -513,24 +544,21 @@ export default async function handler(req, res) {
 
   // The proxied page's own video refresh (?mode=json) flows back here.
   if (req.query?.mode === 'json') {
-    const stamp = req.query._ || Date.now();
-    const upstream = `${embedUrl}${embedUrl.includes('?') ? '&' : '?'}mode=json&_=${stamp}`;
+    const upstream = new URL(embedUrl);
+    upstream.searchParams.set('mode', 'json');
+    upstream.searchParams.set('_', firstParam(req.query._) || String(Date.now()));
     const body = await fetchUpstream(upstream, embedUrl);
-    if (body == null) {
-      res.setHeader('Content-Type', 'application/json');
-      return res.status(502).json({ error: 'Upstream fetch failed' });
-    }
+    if (body == null) return res.status(502).json({ error: 'Upstream fetch failed' });
     res.setHeader('Content-Type', 'application/json');
+    // The sandboxed page has an opaque origin, so this read is cross-origin.
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     return res.status(200).send(body);
   }
 
   const html = await fetchUpstream(embedUrl, 'https://otakudesu.blog/');
-  if (html == null) {
-    res.setHeader('Content-Type', 'application/json');
-    return res.status(502).json({ error: 'Upstream fetch failed' });
-  }
+  if (html == null) return res.status(502).json({ error: 'Upstream fetch failed' });
 
   // Direct video (odcloud/googlevideo/archive MP4) plays instantly without heavy
   // third-party player JS. The URL plays from the viewer's browser, but a
@@ -543,10 +571,7 @@ export default async function handler(req, res) {
   // auto-advances instead of spinning forever.
   if (directVideoUrl && isDeadVideoUrl(directVideoUrl)) {
     logError('Dead upstream source for:', embedUrl.slice(0, 80));
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    return res.status(200).send(renderDeadSourceHtml());
+    return sendHtml(res, renderDeadSourceHtml());
   }
   // playerjs/odcdn pages with no usable file at all (empty file:"" or the
   // bare archive.org placeholder the extractor missed): same dead path.
@@ -557,28 +582,19 @@ export default async function handler(req, res) {
       /file\s*:\s*["']\s*["']/i.test(html))
   ) {
     logError('Empty upstream file for:', embedUrl.slice(0, 80));
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    return res.status(200).send(renderDeadSourceHtml());
+    return sendHtml(res, renderDeadSourceHtml());
   }
   const playableDirect =
     directVideoUrl &&
     !/\.m3u8($|[?#])/i.test(directVideoUrl) &&
     (await probeVideoSource(directVideoUrl, embedUrl));
   if (playableDirect) {
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    return res.status(200).send(renderVideoPlayerHtml(directVideoUrl));
+    return sendHtml(res, renderVideoPlayerHtml(directVideoUrl));
   }
 
   // 2. Fallback: proxied upstream page with absolutized assets and cinema dark styles.
   const baseDir = getBaseDir(embedUrl);
   const page = injectFallbacks(absolutizeAssets(html, baseDir), embedUrl);
 
-  res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  return res.status(200).send(page);
+  return sendHtml(res, page);
 }

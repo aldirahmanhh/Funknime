@@ -1,0 +1,10 @@
+/* The select covers the whole control, so any spot on it opens the choices. */
+.list-picker { position: relative; padding: 0; }
+.list-picker svg { position: absolute; pointer-events: none; }
+.list-picker svg:first-child { left: var(--space-4); color: var(--accent-text); }
+.list-picker svg:last-child { right: var(--space-3); }
+.list-picker select {
+  width: 100%; min-height: inherit; padding: 0 var(--space-10);
+  background: transparent; border: none; appearance: none; font: inherit; cursor: pointer;
+}
+.list-picker option { background: var(--surface-1); }

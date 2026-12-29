@@ -25,7 +25,8 @@ Fitur utamanya:
 - **Multi-provider** — otomatis fallback kalau satu server mati
 - **Anime + Donghua + Komik** — tiga konten dalam satu tempat
 - **Lanjut nonton** — nyimpen progress sampai menit & detik terakhir
-- **Tanpa login** — langsung pake, ga ribet
+- **Daftar Saya** — rencana, sedang ditonton, selesai, plus tanda kalau ada episode baru
+- **Login opsional** — langsung pake tanpa akun, atau masuk lewat Discord biar datanya sama di semua perangkat
 
 ## Tech
 
@@ -51,24 +52,53 @@ Build production:
 npm run build
 ```
 
+Cek sebelum push:
+```bash
+npm run lint
+npm test
+npm run check:api   # endpoint provider mana yang masih hidup
+```
+
+## Login Discord dan sinkronisasi (opsional)
+
+Tanpa pengaturan ini situs tetap jalan, tombol loginnya cuma ga muncul.
+
+1. Bikin aplikasi di [Discord Developer Portal](https://discord.com/developers/applications), buka **OAuth2**, lalu daftarkan redirect:
+   - `https://www.mrfunk.my.id/api/auth/callback`
+   - `http://localhost:5173/api/auth/callback` (buat lokal)
+2. Isi environment variable di Vercel (atau `.env.local` buat lokal):
+
+| Nama | Isi |
+|---|---|
+| `DISCORD_CLIENT_ID` | Client ID aplikasi |
+| `DISCORD_CLIENT_SECRET` | Client Secret aplikasi |
+| `AUTH_SECRET` | Teks acak minimal 32 karakter |
+
+3. Buat sinkronisasi antar perangkat, sambungkan database **Upstash Redis** dari tab Storage di Vercel. Vercel ngisi `KV_REST_API_URL` dan `KV_REST_API_TOKEN` sendiri.
+4. Deploy ulang.
+
 ## Struktur
 
 ```
 src/
 ├── components/    # semua halaman & komponen
-├── contexts/      # theme context
-├── hooks/         # useDebounce, useInfiniteScroll
-├── services/      # api.js (fetch + cache + rate limit)
-├── utils/         # watch history (localStorage)
+├── hooks/         # pagination, fallback gambar, meta halaman, data pengguna
+├── services/      # http.js (fetch + cache + rate limit), api.js (endpoint), episode, akun
+├── utils/         # riwayat, daftar, statistik, SEO, gabung data
 ├── main.jsx       # entry point
+api/               # fungsi Vercel: login, sinkronisasi, proksi
 ```
 
 ## Fitur lengkap
 
-- Search gabungan (Anime + Donghua + Komik)
+- Search gabungan (Anime + Donghua + Komik), pencarian cepat `Ctrl+K` dari halaman mana aja
+- Daftar Saya dengan status + tanda episode baru
+- Rekomendasi judul mirip, dan "Pilihkan untukku" kalau bingung
+- Mode teater, pintasan keyboard, lewati opening
+- Statistik tontonan, cadangkan dan pulihkan data lewat file
 - Streaming anime multi-server dengan quality selector
 - Donghua (ongoing, completed, genre, A-Z)
-- Komik — BacaKomik provider (12 endpoint)
+- Komik — BacaKomik provider
   - Terbaru, Populer, Top Peringkat, Rekomendasi
   - Browse by Genre, Type (Manga/Manhwa/Manhua)
   - Komik Berwarna, Chapter Reader (scroll & paginated)
@@ -76,10 +106,12 @@ src/
 - Browse genre dari 2 provider
 - Daftar A-Z (anime & donghua)
 - Watch history + resume dari menit terakhir
+- Episode berikutnya otomatis
+- Komik lanjut dari halaman terakhir
+- Download batch (Otakudesu)
 - Trakteer donasi + leaderboard top donatur
-- Anti-ads bawaan buat iframe streaming
 - Responsive (mobile, tablet, desktop)
-- Dark cinema-lounge UI (satu tema gelap signature, aksen ungu fungsional)
+- Tampilan "Bioskop": satu tema gelap, poster jadi sumber warnanya
 
 ## Credits
 

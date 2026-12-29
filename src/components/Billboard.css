@@ -1,0 +1,62 @@
+.billboard {
+  position: relative; z-index: 0;
+  margin-top: calc(-1 * var(--header-height)); height: clamp(560px, 82vh, 800px);
+}
+.billboard--loading { background: linear-gradient(to bottom, var(--surface-2), var(--bg)); }
+.billboard__slide { position: absolute; inset: 0; z-index: 0; }
+.billboard__body {
+  display: grid; grid-template-columns: minmax(0, 1fr) clamp(220px, 21vw, 290px); gap: var(--space-12);
+  align-items: center; height: 100%; max-width: calc(var(--content-max) + 2 * var(--gutter)); margin: 0 auto;
+  padding: var(--header-height) var(--gutter) var(--space-16);
+}
+.billboard__info { display: flex; flex-direction: column; gap: var(--space-4); }
+.billboard h2 { font: 800 var(--text-billboard)/0.9 var(--font-display); max-width: 15ch; overflow-wrap: break-word; }
+.billboard__facts { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); min-height: 24px; font-size: var(--text-sm); font-weight: 600; font-variant-numeric: tabular-nums; }
+/* Fixed three lines: the synopsis arrives late and must not push the title. */
+.billboard__synopsis {
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  max-width: 58ch; height: calc(3 * 1.55em); color: var(--text-secondary);
+}
+.billboard__actions { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.billboard__poster { box-shadow: var(--shadow-xl); }
+
+.billboard__info > * { animation: rise var(--transition-slow) both; }
+.billboard__info > :nth-child(2) { animation-delay: 70ms; }
+.billboard__info > :nth-child(3) { animation-delay: 130ms; }
+.billboard__info > :nth-child(4) { animation-delay: 190ms; }
+.billboard__poster { animation: fade var(--transition-slow) both; }
+
+.billboard__nav {
+  position: absolute; right: var(--gutter); bottom: var(--space-3); left: calc(var(--gutter) - 12px); z-index: 1;
+  display: flex; align-items: center; gap: var(--space-2);
+  max-width: 420px;
+}
+.billboard__tick { flex: 1; padding: 20px 0; }
+.billboard__track { display: block; height: 3px; background: rgba(255, 255, 255, 0.28); border-radius: var(--radius-full); overflow: hidden; }
+.billboard__tick:hover .billboard__track { background: rgba(255, 255, 255, 0.5); }
+.billboard__fill { display: block; height: 100%; background: var(--accent); transform-origin: left; }
+/* Overrides the reduced-motion reset: this duration is a timer, and playback
+   starts paused there anyway. */
+.billboard__track .billboard__fill { animation: billboard-fill 8s linear both !important; }
+.billboard--paused .billboard__track .billboard__fill { animation-play-state: paused !important; }
+@keyframes billboard-fill { from { transform: scaleX(0); } }
+
+@media (max-width: 899px) {
+  .billboard { height: auto; min-height: 0; }
+  .billboard--loading { height: 640px; }
+  .billboard__slide { position: relative; }
+  .billboard__body {
+    grid-template-columns: 1fr; justify-items: center; gap: var(--space-5); height: auto;
+    padding: calc(var(--header-height) + var(--space-3)) var(--gutter) var(--space-16);
+  }
+  .billboard__poster { order: -1; width: min(56vw, 240px); }
+  .billboard__info { align-items: center; gap: var(--space-3); width: 100%; text-align: center; }
+  .billboard h2 {
+    display: grid; align-items: center; height: 2.7em; max-width: none; font-size: clamp(2.25rem, 9.5vw, 3.25rem);
+  }
+  .billboard h2 a { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .billboard__facts { justify-content: center; }
+  .billboard__synopsis { display: none; }
+  .billboard__actions { display: grid; grid-template-columns: 1fr 1fr; width: 100%; max-width: 420px; }
+  .billboard__nav { max-width: none; }
+}

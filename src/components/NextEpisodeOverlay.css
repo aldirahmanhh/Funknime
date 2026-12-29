@@ -1,0 +1,7 @@
+.next-episode {
+  position: absolute; inset: 0; z-index: 10;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-4);
+  padding: var(--space-4); background: rgba(8, 8, 11, 0.9); text-align: center;
+}
+.next-episode__text { font: 700 var(--text-section)/1.1 var(--font-display); }
+.next-episode__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-3); }

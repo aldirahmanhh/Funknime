@@ -56,12 +56,29 @@ export const getHighResPoster = (url) => {
   return upgraded + tail;
 };
 
-/**
- * Returns the high-resolution poster URL for use as an `<img>` src.
- * A single high-res URL is sufficient — the browser scales it down for
- * retina displays, so no srcSet is needed.
- *
- * @param {string|null|undefined} url
- * @returns {string|null|undefined} the upgraded URL, or the input unchanged
- */
-export const getPosterSrcSet = (url) => getHighResPoster(url);
+
+const escapeXml = (s) => s.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+const wrapTitle = (title, width, maxLines) => {
+  const lines = [''];
+  for (const word of title.split(/\s+/)) {
+    const line = lines.at(-1);
+    if (line && line.length + word.length >= width) lines.push(word);
+    else lines[lines.length - 1] = line ? `${line} ${word}` : word;
+  }
+  if (lines.length > maxLines) return [...lines.slice(0, maxLines - 1), `${lines[maxLines - 1]}…`];
+  return lines;
+};
+
+/** Inline poster carrying the title, for items without a loadable image. */
+export const posterPlaceholder = (title) => {
+  const lines = wrapTitle(String(title || 'MrFunk'), 18, 5);
+  const top = 145 - (lines.length - 1) * 11;
+  return `data:image/svg+xml,${encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="280" viewBox="0 0 200 280">'
+    + '<rect width="200" height="280" fill="#181822"/>'
+    + '<g text-anchor="middle" fill="#7E7E9C" font-family="sans-serif" font-size="16" font-weight="bold">'
+    + lines.map((line, i) => `<text x="100" y="${top + i * 22}">${escapeXml(line)}</text>`).join('')
+    + '</g></svg>',
+  )}`;
+};

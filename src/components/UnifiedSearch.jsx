@@ -1,203 +1,128 @@
-import { useState, useEffect } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useUserData } from '../hooks/useUserData';
 import { animeAPI, comicAPI } from '../services/api';
+import { mergeAnimeLists } from '../utils/animeUtils';
+import { addSearch, clearSearches, getSearches } from '../utils/searchHistory';
 import AnimeCard from './AnimeCard';
-import Icon from './Icon';
-import ComicTypeBadge from './ComicTypeBadge';
+import ComicCard from './ComicCard';
+import SearchForm from './SearchForm';
+import SkeletonGrid from './Skeleton';
 
-const isDev = typeof import.meta !== 'undefined' && import.meta.env?.DEV;
-const proxyImage = (url) => {
-  if (!url) return '';
-  if (url.startsWith('/api/img-proxy') || url.startsWith('data:')) return url;
-  if (isDev) return url;
-  return `/api/img-proxy?url=${encodeURIComponent(url)}`;
+const TABS = [
+  { id: 'anime', label: 'Anime' },
+  { id: 'donghua', label: 'Donghua' },
+  { id: 'komik', label: 'Komik' },
+];
+
+const searchEverything = async (query, options) => {
+  const settled = await Promise.allSettled([
+    animeAPI.search(query, 'otakudesu', options),
+    animeAPI.search(query, 'samehadaku', options),
+    animeAPI.search(query, 'donghua', options),
+    comicAPI.searchComics(query, options),
+  ]);
+  const [otaku, same, donghua, komik] = settled.map((r) => (r.status === 'fulfilled' ? r.value : null));
+  return {
+    results: {
+      anime: mergeAnimeLists(otaku?.data?.animeList, same?.data?.animeList),
+      donghua: Array.isArray(donghua?.data) ? donghua.data : [],
+      komik: komik?.items ?? [],
+    },
+    // "Not found" is an answer; anything else means a source is down.
+    failed: settled.filter((r) => r.status === 'rejected' && r.reason?.statusCode !== 404).length,
+    total: settled.length,
+  };
 };
-const placeholderImg = (text) =>
-  `data:image/svg+xml,${encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="280" viewBox="0 0 200 280">` +
-    `<rect width="200" height="280" fill="#1a1a26"/>` +
-    `<text x="100" y="140" text-anchor="middle" fill="#9333EA" font-family="sans-serif" font-size="14" font-weight="bold">` +
-    (text || 'Komik').substring(0, 16) +
-    `</text></svg>`
-  )}`;
 
-const SearchKomikCard = ({ comic }) => {
-  const { slug, title, poster, chapter, type, country, rating } = comic;
-  const posterUrl = poster ? proxyImage(poster) : placeholderImg(title);
+const renderCard = {
+  anime: (item) => <AnimeCard key={`${item.provider}:${item.animeId}`} anime={item} />,
+  donghua: (item) => <AnimeCard key={item.slug} anime={{ ...item, provider: 'donghua' }} />,
+  komik: (item) => <ComicCard key={item.slug} comic={item} />,
+};
+
+const Recent = ({ onPick }) => {
+  const searches = useUserData(getSearches);
+  if (searches.length === 0) return <div className="empty-state"><p>Cari di anime, donghua, dan komik sekaligus.</p></div>;
   return (
-    <Link to={`/komik/${slug}`} className="anime-card card" title={title}>
-      <div className="card-image-wrapper">
-        <ComicTypeBadge type={type} country={country} />
-        <img src={posterUrl} alt={title} className="poster" loading="lazy" decoding="async" width={200} height={280} referrerPolicy="no-referrer"
-          onError={(e) => { const f = placeholderImg(title); if (e.target.src !== f) e.target.src = f; }} />
-        <div className="card-overlay"><span className="play-icon" aria-hidden="true"><Icon name="book" size={20} /></span></div>
+    <section className="section">
+      <div className="section-header">
+        <h2 className="section-title">Pencarian terakhir</h2>
+        <button type="button" className="btn btn--sm btn-ghost" onClick={clearSearches}>Hapus</button>
       </div>
-      <div className="anime-info">
-        <h3>{title}</h3>
-        <div className="meta">
-          {chapter && <span className="episode-count">{chapter}</span>}
-          {rating && <span className="score"><Icon name="star" size={12} /> {rating}</span>}
-        </div>
+      <div className="filter-tabs">
+        {searches.map((q) => <button key={q} type="button" className="filter-tab" onClick={() => onPick(q)}>{q}</button>)}
       </div>
-    </Link>
+    </section>
   );
 };
 
 const UnifiedSearch = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [query, setQuery] = useState(searchParams.get('q') || '');
-  const [animeResults, setAnimeResults] = useState([]);
-  const [donghuaResults, setDonghuaResults] = useState([]);
-  const [komikResults, setKomikResults] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [activeTab, setActiveTab] = useState('all');
+  const query = (searchParams.get('q') ?? '').trim();
+  const [answer, setAnswer] = useState(null);
+  const [tab, setTab] = useState('all');
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    const q = searchParams.get('q');
-    if (q) {
-      setQuery(q);
-      handleSearch(q);
-    }
-  }, [searchParams]);
+    if (!query) return undefined;
+    const ctrl = new AbortController();
+    searchEverything(query, { signal: ctrl.signal }).then((res) => {
+      if (!ctrl.signal.aborted) setAnswer({ query, attempt, ...res });
+    });
+    return () => ctrl.abort();
+  }, [query, attempt]);
 
-  const handleSearch = async (searchQuery) => {
-    if (!searchQuery.trim()) return;
-
-    try {
-      setLoading(true);
-      setError(null);
-
-      const [animeRes, donghuaRes, komikRes] = await Promise.all([
-        animeAPI.search(searchQuery).catch(() => ({ data: { animeList: [] } })),
-        animeAPI.searchDonghua(searchQuery).catch(() => ({ data: [] })),
-        comicAPI.searchComics(searchQuery, { page: 1 }).catch(() => ({ comics: [] })),
-      ]);
-
-      const animeList = animeRes?.data?.animeList || [];
-      const donghuaList = Array.isArray(donghuaRes?.data) ? donghuaRes.data : [];
-      const komikList = komikRes?.comics || [];
-
-      setAnimeResults(animeList);
-      setDonghuaResults(donghuaList);
-      setKomikResults(komikList);
-    } catch (err) {
-      setError(err?.message ?? 'Gagal mencari');
-    } finally {
-      setLoading(false);
-    }
+  const search = (q) => {
+    addSearch(q);
+    setTab('all');
+    setSearchParams(q ? { q } : {});
   };
 
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    if (query.trim()) {
-      setSearchParams({ q: query });
-    }
-  };
-
-  const getFilteredResults = () => {
-    switch (activeTab) {
-      case 'anime': return { anime: animeResults, donghua: [], komik: [] };
-      case 'donghua': return { anime: [], donghua: donghuaResults, komik: [] };
-      case 'komik': return { anime: [], donghua: [], komik: komikResults };
-      default: return { anime: animeResults, donghua: donghuaResults, komik: komikResults };
-    }
-  };
-
-  const { anime, donghua, komik } = getFilteredResults();
-  const totalResults = animeResults.length + donghuaResults.length + komikResults.length;
+  const current = answer?.query === query && answer.attempt === attempt ? answer : null;
+  const count = (id) => current?.results[id].length ?? 0;
+  const total = TABS.reduce((sum, t) => sum + count(t.id), 0);
+  const visible = TABS.filter((t) => (tab === 'all' || tab === t.id) && count(t.id) > 0);
+  const allFailed = current && current.failed === current.total;
 
   return (
     <div className="main-container">
       <header className="page-header">
-        <h1 className="main-title">Search</h1>
-        <p className="subtitle">Cari anime, donghua, atau komik</p>
+        <h1>{query ? `Hasil untuk "${query}"` : 'Cari judul'}</h1>
       </header>
+      <SearchForm key={query} query={query} onSearch={search} placeholder="Judul anime, donghua, atau komik" />
 
-      <form onSubmit={handleSubmit} className="search-form">
-        <input
-          type="text"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Cari anime, donghua, atau komik..."
-          className="search-input"
-        />
-        <button type="submit" className="btn btn-primary">Cari</button>
-      </form>
-
-      {query && !loading && (
-        <div className="filter-tabs">
-          <button className={`filter-tab ${activeTab === 'all' ? 'active' : ''}`} onClick={() => setActiveTab('all')}>
-            Semua ({totalResults})
-          </button>
-          <button className={`filter-tab ${activeTab === 'anime' ? 'active' : ''}`} onClick={() => setActiveTab('anime')}>
-            <Icon name="monitor" size={14} /> Anime ({animeResults.length})
-          </button>
-          <button className={`filter-tab ${activeTab === 'donghua' ? 'active' : ''}`} onClick={() => setActiveTab('donghua')}>
-            <Icon name="flame" size={14} /> Donghua ({donghuaResults.length})
-          </button>
-          <button className={`filter-tab ${activeTab === 'komik' ? 'active' : ''}`} onClick={() => setActiveTab('komik')}>
-            <Icon name="book" size={14} /> Komik ({komikResults.length})
-          </button>
-        </div>
-      )}
-
-      {loading && <div className="loading-container"><div className="spinner" /></div>}
-
-      {error && <div className="error-hint">{error}</div>}
-
-      {!loading && query && (
+      {!query && <Recent onPick={search} />}
+      {query && !current && <SkeletonGrid label="Mencari..." />}
+      {current && (
         <>
-          {anime.length > 0 && (
-            <section className="section">
-              <h2 className="section-title">Anime ({anime.length})</h2>
-              <div className="anime-grid">
-                {anime.map((item, idx) => (
-                  <AnimeCard key={item.animeId || idx} anime={{ ...item, provider: 'otakudesu' }} index={idx} providerHint="Anime" />
-                ))}
-              </div>
-            </section>
+          {total > 0 && (
+            <div className="filter-tabs" role="group" aria-label="Filter hasil">
+              {[{ id: 'all', label: 'Semua' }, ...TABS].map((t) => (
+                <button key={t.id} type="button" className={`filter-tab${tab === t.id ? ' active' : ''}`} aria-pressed={tab === t.id} onClick={() => setTab(t.id)}>
+                  {t.label} <span className="num">{t.id === 'all' ? total : count(t.id)}</span>
+                </button>
+              ))}
+            </div>
           )}
-
-          {donghua.length > 0 && (
-            <section className="section">
-              <h2 className="section-title">Donghua ({donghua.length})</h2>
-              <div className="anime-grid">
-                {donghua.map((item, idx) => (
-                  <AnimeCard key={item.slug || idx} anime={{ ...item, animeId: item.slug, provider: 'donghua' }} index={idx} providerHint="Donghua" />
-                ))}
-              </div>
-            </section>
+          {current.failed > 0 && (
+            <div className="notice" role="status">
+              <span>{allFailed ? 'Pencarian gagal: sumber data tidak bisa dihubungi.' : 'Sebagian sumber data tidak merespons, jadi hasilnya mungkin belum lengkap.'}</span>
+              <button type="button" className="btn btn--sm" onClick={() => setAttempt((n) => n + 1)}>Coba lagi</button>
+            </div>
           )}
-
-          {komik.length > 0 && (
-            <section className="section">
-              <h2 className="section-title">Komik ({komik.length})</h2>
-              <div className="anime-grid">
-                {komik.map((comic, idx) => (
-                  <SearchKomikCard key={comic.slug ?? idx} comic={comic} />
-                ))}
-              </div>
+          {visible.map((t) => (
+            <section className="section" key={t.id} aria-label={`Hasil ${t.label}`}>
+              <h2 className="section-title section-header">{t.label}</h2>
+              <div className="anime-grid">{current.results[t.id].map(renderCard[t.id])}</div>
             </section>
-          )}
-
-          {anime.length === 0 && donghua.length === 0 && komik.length === 0 && (
+          ))}
+          {visible.length === 0 && !allFailed && (
             <div className="empty-state">
-              <p>Tidak ada hasil untuk &ldquo;{query}&rdquo;</p>
-              <div style={{ display: 'flex', gap: 'var(--space-3)', justifyContent: 'center', marginTop: 'var(--space-4)', flexWrap: 'wrap' }}>
-                <Link to="/ongoing" className="btn btn-primary">Browse Anime</Link>
-                <Link to="/donghua-ongoing" className="btn btn-secondary">Browse Donghua</Link>
-                <Link to="/komik" className="btn btn-secondary">Browse Komik</Link>
-              </div>
+              <p>{tab === 'all' ? 'Tidak ada judul yang cocok. Coba kata yang lebih pendek atau judul aslinya.' : 'Tidak ada hasil di kategori ini.'}</p>
             </div>
           )}
         </>
-      )}
-
-      {!query && (
-        <div className="empty-state">
-          <p>Masukkan kata kunci untuk mencari anime, donghua, atau komik</p>
-        </div>
       )}
     </div>
   );

@@ -1,0 +1,8 @@
+.my-list__filters { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0 var(--space-4); }
+.my-list__filters select { width: auto; min-height: 40px; margin-bottom: var(--space-6); font-size: var(--text-sm); }
+.my-list__item { display: flex; flex-direction: column; justify-content: space-between; gap: var(--space-2); min-width: 0; }
+.my-list__item .list-picker { width: 100%; background: var(--surface-2); }
+.my-list__item .list-picker svg:first-child { left: var(--space-2); }
+.my-list__item .list-picker svg:last-child { right: var(--space-2); }
+.my-list__item .list-picker select { width: 100%; min-width: 0; padding: 0 26px 0 30px; font-size: var(--text-xs); text-overflow: ellipsis; }
+@media (pointer: coarse) { .my-list__filters select { min-height: 44px; } }

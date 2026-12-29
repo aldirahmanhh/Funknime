@@ -1,0 +1,60 @@
+name: Poster donghua
+
+# Looks up posters for new donghua and proposes them as a pull request. Title
+# matching is fuzzy, so a person reviews the matches before they go live.
+on:
+  schedule:
+    - cron: '17 20 * * 0' # Monday 03:17 WIB
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency: donghua-posters
+
+env:
+  BRANCH: bot/donghua-posters
+  POSTERS: src/data/donghuaPosters.json
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Look up posters
+        shell: bash
+        run: |
+          set -o pipefail
+          node scripts/build-donghua-posters.mjs | tee "$RUNNER_TEMP/log.txt"
+      - name: Open pull request
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- "$POSTERS"; then
+            echo "Tidak ada poster baru."
+            exit 0
+          fi
+          {
+            echo 'Periksa baris `SERI`: padanan itu cocok dengan serinya, belum tentu season-nya.'
+            echo
+            echo '```'
+            head -c 50000 "$RUNNER_TEMP/log.txt"
+            echo
+            echo '```'
+          } > "$RUNNER_TEMP/body.md"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -C "$BRANCH"
+          git commit -m 'chore(donghua): perbarui poster' -- "$POSTERS"
+          git push --force origin "$BRANCH"
+          if [ -n "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
+            gh pr edit "$BRANCH" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --base "$GITHUB_REF_NAME" --head "$BRANCH" --title 'chore(donghua): perbarui poster' --body-file "$RUNNER_TEMP/body.md"
+          fi

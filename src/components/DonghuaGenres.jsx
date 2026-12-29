@@ -1,72 +1,52 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { animeAPI } from '../services/api';
+import ErrorPage from './ErrorPage';
+import SkeletonGrid from './Skeleton';
+import './Genres.css';
+
+const GROUPS = [
+  { label: 'Genre', test: () => true },
+  { label: 'Season', test: ({ name }) => /(spring|summer|fall|winter|autumn)\s+\d{4}/i.test(name) },
+  { label: 'Tahun', test: ({ name }) => /^\d{4}$/.test(name) },
+];
+
+/** The provider mixes genres, seasons and years in one list. */
+const groupGenres = (list) => {
+  const groups = GROUPS.map(({ label }) => ({ label, items: [] }));
+  for (const item of new Map(list.map((g) => [g.slug, g])).values()) {
+    groups[GROUPS.findLastIndex((g) => g.test(item))].items.push(item);
+  }
+  groups[2].items.sort((a, b) => b.name.localeCompare(a.name));
+  return groups.filter((g) => g.items.length > 0);
+};
 
 const DonghuaGenres = () => {
-  const [genres, setGenres] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [groups, setGroups] = useState(null);
   const [error, setError] = useState(null);
-  const [filter, setFilter] = useState('all');
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    const fetchGenres = async () => {
-      try {
-        setLoading(true);
-        const response = await animeAPI.getDonghuaGenres();
-        const allGenres = response?.data || [];
-        const unique = Array.from(new Map(allGenres.map(item => [item.slug, item])).values());
-        setGenres(unique);
-      } catch (err) {
-        setError(err?.message ?? 'Gagal memuat genre');
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchGenres();
-  }, []);
+    let mounted = true;
+    animeAPI.getDonghuaGenres().then(
+      (res) => { if (mounted) setGroups(groupGenres(res?.data ?? [])); },
+      (err) => { if (mounted) setError(err.message); },
+    );
+    return () => { mounted = false; };
+  }, [attempt]);
 
-  const categorize = () => {
-    const cats = { genres: [], years: [], seasons: [] };
-    genres.forEach(item => {
-      if (/^\d{4}$/.test(item.name) && parseInt(item.name) >= 2014) cats.years.push(item);
-      else if (/(spring|summer|fall|winter|autumn)\s+\d{4}/i.test(item.name)) cats.seasons.push(item);
-      else cats.genres.push(item);
-    });
-    return cats;
-  };
-
-  const { genres: genreList, years, seasons } = categorize();
-  const getList = () => {
-    if (filter === 'genres') return genreList;
-    if (filter === 'years') return years.sort((a, b) => b.name.localeCompare(a.name));
-    if (filter === 'seasons') return seasons;
-    return genres;
-  };
-  const list = getList();
-
-  if (loading) return <div className="loading-container main-container"><div className="spinner" /><p>Memuat genre...</p></div>;
-  if (error) return <div className="error-container main-container"><p className="error-message">{error}</p></div>;
-
+  if (error) return <ErrorPage title="Genre gagal dimuat" message={error} onRetry={() => { setError(null); setAttempt((n) => n + 1); }} />;
   return (
     <div className="main-container">
-      <header className="page-header">
-        <h1 className="main-title">Genre Donghua</h1>
-        <p className="subtitle">{list.length} kategori</p>
-      </header>
-
-      <div className="filter-tabs">
-        {[['all', `Semua (${genres.length})`], ['genres', `Genre (${genreList.length})`], ['years', `Tahun (${years.length})`], ['seasons', `Season (${seasons.length})`]].map(([key, label]) => (
-          <button key={key} className={`filter-tab ${filter === key ? 'active' : ''}`} onClick={() => setFilter(key)}>{label}</button>
-        ))}
-      </div>
-
-      <div className="genres-grid">
-        {list.map((item, idx) => (
-          <Link key={item.slug || idx} to={`/donghua-genre/${item.slug}`} className="genre-card">
-            <span>{item.name}</span>
-          </Link>
-        ))}
-      </div>
+      <header className="page-header"><h1>Genre donghua</h1></header>
+      {!groups ? <SkeletonGrid /> : groups.map(({ label, items }) => (
+        <section key={label} aria-label={label}>
+          {groups.length > 1 && <h2 className="section-title section-header">{label}</h2>}
+          <div className="genres-grid">
+            {items.map((g) => <Link key={g.slug} to={`/donghua-genre/${g.slug}`} className="genre-card">{g.name}</Link>)}
+          </div>
+        </section>
+      ))}
     </div>
   );
 };

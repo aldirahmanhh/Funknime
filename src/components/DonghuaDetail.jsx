@@ -1,311 +1,93 @@
 import { useEffect, useState } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
+import { usePageMeta } from '../hooks/usePageMeta';
+import { useUserData } from '../hooks/useUserData';
 import { animeAPI } from '../services/api';
-import { getDonghuaHistory, formatTime } from '../utils/donghuaHistory';
-import { isBookmarked, toggleBookmark } from '../utils/bookmarks';
-import { isJunkTitle } from '../utils/historyFactory';
+import { latestDonghuaEpisode } from '../services/newEpisodes';
+import { donghuaEpisodeItems, resumeItem, withHistory } from '../utils/episodeItems';
+import { markSeen } from '../utils/myList';
+import { scoreText, statusText } from '../utils/titles';
+import { donghuaHistory } from '../utils/watchHistory';
+import AnimeCard from './AnimeCard';
+import EpisodeList from './EpisodeList';
+import ErrorPage from './ErrorPage';
 import Icon from './Icon';
-import './DonghuaDetail.css';
+import ListButton from './ListButton';
+import Rail from './Rail';
+import TitleHero, { TitleHeroSkeleton } from './TitleHero';
 
-const isDev = typeof import.meta !== 'undefined' && import.meta.env?.DEV;
-const devLog = (...args) => { if (isDev) console.log(...args); };
+const Detail = ({ slug, donghua }) => {
+  const history = useUserData(donghuaHistory.getHistory);
+  const items = donghuaEpisodeItems(donghua);
+  const latest = latestDonghuaEpisode(donghua);
+  const resume = resumeItem('donghua', history, slug);
+  const first = items[0];
+  const { title, poster } = donghua;
+
+  usePageMeta({ title: `Nonton Donghua ${title}`, description: donghua.synopsis, image: poster });
+  useEffect(() => { markSeen('donghua', slug, latest); }, [slug, latest]);
+
+  const count = donghua.episodes_count ?? items.length;
+  const similar = (donghua.recommendations ?? []).filter((d) => d.slug && d.slug !== slug);
+  return (
+    <>
+      <TitleHero
+        kind="donghua"
+        slug={slug}
+        title={title}
+        altTitle={donghua.alter_title}
+        poster={poster}
+        score={scoreText(donghua.rating)}
+        facts={[donghua.type, statusText(donghua.status), count && `${count} episode`, donghua.duration, donghua.released ?? donghua.released_on, donghua.studio]}
+        genres={(donghua.genres ?? []).map((g) => ({ title: g.name ?? g, to: g.slug && `/donghua-genre/${g.slug}` }))}
+        synopsis={donghua.synopsis}
+        note={items.length === 0 ? 'Belum ada episode yang bisa ditonton.' : null}
+        actions={(
+          <>
+            {resume
+              ? <Link to={resume.to} className="btn btn-primary btn--lg"><Icon name="play" /> Lanjut {resume.label}</Link>
+              : first && <Link to={first.to} className="btn btn-primary btn--lg"><Icon name="play" /> Tonton Episode {first.number ?? 1}</Link>}
+            <ListButton kind="donghua" size="btn--lg" entry={{ id: slug, title, poster, latest }} />
+          </>
+        )}
+      />
+      <div className="main-container">
+        {items.length > 0 && <EpisodeList items={withHistory(items, history)} currentId={resume?.id} />}
+        {similar.length > 0 && (
+          <Rail title="Mirip dengan ini">
+            {similar.map((d) => <AnimeCard key={d.slug} anime={{ ...d, provider: 'donghua' }} />)}
+          </Rail>
+        )}
+      </div>
+    </>
+  );
+};
 
 const DonghuaDetail = () => {
   const { slug } = useParams();
-  const navigate = useNavigate();
-  const [donghua, setDonghua] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [epSearch, setEpSearch] = useState('');
-  const [saved, setSaved] = useState(false);
-  useEffect(() => { setSaved(slug ? isBookmarked('donghua', slug) : false); }, [slug]);
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState(null);
 
   useEffect(() => {
-    if (!slug) return;
-    let cancelled = false;
     const ctrl = new AbortController();
+    animeAPI.getDonghuaDetail(slug, { signal: ctrl.signal }).then(
+      (res) => { if (!ctrl.signal.aborted) setResult({ slug, attempt, donghua: res?.data ?? res }); },
+      (err) => { if (!ctrl.signal.aborted) setResult({ slug, attempt, error: err.message }); },
+    );
+    return () => ctrl.abort();
+  }, [slug, attempt]);
 
-    const fetchDetail = async () => {
-      try {
-        setLoading(true);
-        setError(null);
-        const res = await animeAPI.getDonghuaDetail(slug, { signal: ctrl.signal });
-        if (!cancelled) setDonghua(res?.data ?? res);
-      } catch (err) {
-        if (!cancelled && err?.name !== 'AbortError') {
-          setError(err?.message ?? 'Gagal memuat detail donghua');
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-
-    fetchDetail();
-    return () => { cancelled = true; ctrl.abort(); };
-  }, [slug]);
-
-  if (loading) {
+  if (result?.slug !== slug || result.attempt !== attempt) return <TitleHeroSkeleton />;
+  if (!result.donghua?.title) {
     return (
-      <div className="dd-loading main-container" role="status" aria-live="polite">
-        <div className="dd-loading__inner">
-          <div className="dd-loading__poster" aria-hidden="true" />
-          <div className="dd-loading__lines" aria-hidden="true">
-            <div className="dd-loading__line dd-loading__line--title" />
-            <div className="dd-loading__line dd-loading__line--sub" />
-            <div className="dd-loading__line dd-loading__line--meta" />
-          </div>
-        </div>
-        <span className="visually-hidden">Memuat detail donghua…</span>
-      </div>
+      <ErrorPage
+        title="Donghua gagal dimuat"
+        message={result.error ?? 'Donghua ini tidak ditemukan. Alamatnya mungkin sudah berubah.'}
+        onRetry={() => setAttempt((n) => n + 1)}
+      />
     );
   }
-
-  if (error || !donghua) {
-    return (
-      <div className="error-container main-container">
-        <div className="error-icon" aria-hidden="true"><Icon name="search" size={28} /></div>
-        <h2>Donghua Tidak Ditemukan</h2>
-        <p className="error-message">{error ?? 'Donghua tidak ditemukan'}</p>
-        <p className="error-hint">URL mungkin salah atau konten belum tersedia.</p>
-        <div className="error-actions">
-          <button type="button" className="btn btn-primary" onClick={() => navigate(-1)}>
-            Kembali
-          </button>
-          <Link to="/donghua-ongoing" className="btn btn-secondary">Donghua Ongoing</Link>
-        </div>
-      </div>
-    );
-  }
-
-  const title       = donghua.title ?? 'Unknown Title';
-  const poster      = donghua.poster ?? donghua.poster_url ?? '';
-  const synopsis    = donghua.synopsis ?? donghua.description ?? 'Sinopsis tidak tersedia.';
-  const status      = donghua.status ?? null;
-  const type        = donghua.type ?? 'Donghua';
-  const rating      = donghua.rating ?? null;
-  const studio      = donghua.studio ?? null;
-  const released    = donghua.released ?? donghua.released_on ?? null;
-  const duration    = donghua.duration ?? null;
-  const epCount     = donghua.episodes_count ?? null;
-  const genres      = donghua.genres ?? donghua.genreList ?? [];
-  const episodes    = (donghua.episodes_list ?? donghua.episodes ?? donghua.episodeList ?? [])
-    // Drop scraped non-episode posts (shortlink tutorials, [ADS] stubs) so
-    // users can't open them, and they never reach watch history.
-    .filter((ep) => !isJunkTitle(ep.episode ?? ep.title ?? ''));
-
-  const firstEp  = episodes.length > 0 ? episodes[episodes.length - 1] : null;
-  const latestEp = episodes.length > 0 ? episodes[0] : null;
-  const firstSlug  = firstEp?.slug  ?? firstEp?.episodeId  ?? '';
-  const latestSlug = latestEp?.slug ?? latestEp?.episodeId ?? '';
-
-  const filteredEps = epSearch.trim()
-    ? episodes.filter(ep => {
-        const t = ep.episode ?? ep.title ?? '';
-        return t.toLowerCase().includes(epSearch.toLowerCase());
-      })
-    : episodes;
-
-  const isOngoing = status?.toLowerCase().includes('ongoing');
-
-  const lastWatch = (() => {
-    try {
-      const h = getDonghuaHistory();
-      return h.find((x) => x.animeId === slug) || null;
-    } catch { return null; }
-  })();
-
-  devLog('[DonghuaDetail] data:', donghua);
-
-  const handleBookmark = () => {
-    setSaved(toggleBookmark('donghua', {
-      id: slug,
-      title,
-      poster,
-      url: `/donghua/${slug}`,
-    }));
-  };
-
-  return (
-    <article className="dd main-container" aria-labelledby="dd-title">
-
-      <nav className="breadcrumb" aria-label="Breadcrumb">
-        <Link to="/">Beranda</Link>
-        <span className="breadcrumb-sep" aria-hidden="true">/</span>
-        <Link to="/donghua-ongoing">Donghua</Link>
-        <span className="breadcrumb-sep" aria-hidden="true">/</span>
-        <span className="breadcrumb-current" aria-current="page">{title}</span>
-      </nav>
-
-      <div className="dd-hero-wrap">
-        {poster && (
-          <div
-            className="dd-hero-bg"
-            style={{ backgroundImage: `url(${poster})` }}
-            aria-hidden="true"
-          />
-        )}
-
-        <div className="detail-header">
-          <div className="detail-poster">
-            <img
-              src={poster}
-              alt={`Poster ${title}`}
-              loading="eager"
-              onError={(e) => {
-                e.target.src = 'https://placehold.co/220x330/16161F/9333EA?text=No+Poster';
-              }}
-            />
-            {status && (
-              <span
-                className={`dd-status-badge${isOngoing ? ' dd-status-badge--ongoing' : ''}`}
-                aria-label={`Status: ${status}`}
-              >
-                {status}
-              </span>
-            )}
-          </div>
-
-          <div className="detail-info">
-            <p className="text-eyebrow">{type}</p>
-            <h1 id="dd-title">{title}</h1>
-
-            <div className="detail-meta">
-              {rating && (
-                <span className="detail-meta-item">
-                  <Icon name="star" size={14} /> <span className="num" style={{ color: 'var(--color-accent)' }}>{rating}</span>
-                </span>
-              )}
-              {epCount && (
-                <span className="detail-meta-item">
-                  <Icon name="monitor" size={14} /> {epCount} eps
-                </span>
-              )}
-              {released && (
-                <span className="detail-meta-item">
-                  <Icon name="calendar" size={14} /> {released}
-                </span>
-              )}
-              {duration && (
-                <span className="detail-meta-item">
-                  <Icon name="clock" size={14} /> {duration}
-                </span>
-              )}
-              {studio && (
-                <span className="detail-meta-item">
-                  {studio}
-                </span>
-              )}
-            </div>
-
-            {Array.isArray(genres) && genres.length > 0 && (
-              <div className="dd-genres" role="list" aria-label="Genre">
-                {genres.map((g, i) => {
-                  const name = typeof g === 'string' ? g : g.name ?? g.title ?? '';
-                  return (
-                    <span key={i} className="dd-genre-chip" role="listitem">{name}</span>
-                  );
-                })}
-              </div>
-            )}
-
-            {episodes.length > 0 && (
-              <div className="dd-cta" role="group" aria-label="Mulai menonton">
-                <Link to={`/watch/${firstSlug}?provider=donghua`} className="btn btn-primary">
-                  <Icon name="play" size={16} /> Episode 1
-                </Link>
-                {episodes.length > 1 && (
-                  <Link to={`/watch/${latestSlug}?provider=donghua`} className="btn btn-secondary">
-                    Episode Terbaru
-                  </Link>
-                )}
-                {lastWatch?.episodeId && lastWatch.episodeId !== firstSlug && lastWatch.episodeId !== latestSlug && (
-                  <Link to={`/watch/${lastWatch.episodeId}?provider=donghua`} className="btn btn-secondary" style={{ borderColor: 'var(--accent)' }}>
-                    <Icon name="clock" size={16} /> Lanjut {lastWatch.episodeTitle || lastWatch.episodeId}
-                  </Link>
-                )}
-                <button
-                  type="button"
-                  className={`btn ${saved ? 'btn-primary' : 'btn-secondary'}`}
-                  onClick={handleBookmark}
-                  aria-pressed={saved}
-                >
-                  <Icon name={saved ? 'bookmark-filled' : 'bookmark'} size={16} /> {saved ? 'Tersimpan' : 'Bookmark'}
-                </button>
-              </div>
-            )}
-            {lastWatch?.episodeId && lastWatch.currentTime > 5 && (
-              <div className="dd-continue" style={{ marginTop: 'var(--space-3)', display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-                <span className="chip chip--accent" style={{ fontSize: '0.75rem' }}><Icon name="clock" size={12} /> Terakhir ditonton</span>
-                <span style={{ fontSize: '0.875rem', color: 'var(--text-secondary)' }}>
-                  {lastWatch.episodeTitle || lastWatch.episodeId} · {formatTime(lastWatch.currentTime)}{lastWatch.duration ? ` / ${formatTime(lastWatch.duration)}` : ''}
-                </span>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <section className="dd-synopsis" aria-labelledby="dd-synopsis-heading">
-        <h2 id="dd-synopsis-heading">Sinopsis</h2>
-        <p>{synopsis}</p>
-      </section>
-
-      {episodes.length > 0 && (
-        <section className="episode-list" aria-labelledby="dd-ep-heading">
-          <div className="episode-list-header">
-            <h2 id="dd-ep-heading" style={{ display: 'inline', fontSize: 'inherit', fontWeight: 'inherit' }}>
-              Episode
-              <span className="num" style={{ marginLeft: '6px', color: 'var(--text-muted)' }}>
-                {episodes.length}
-              </span>
-            </h2>
-            {episodes.length > 12 && (
-              <div className="dd-episodes-search">
-                <label htmlFor="ep-search" className="visually-hidden">Cari episode</label>
-                <input
-                  id="ep-search"
-                  type="search"
-                  placeholder="Cari episode…"
-                  value={epSearch}
-                  onChange={e => setEpSearch(e.target.value)}
-                  aria-label="Cari episode"
-                />
-              </div>
-            )}
-          </div>
-
-          {filteredEps.length === 0 ? (
-            <p className="dd-episodes-empty">Tidak ada episode yang cocok.</p>
-          ) : (
-            <div className="dd-episode-scroll">
-              {filteredEps.map((ep, idx) => {
-                const epTitle = ep.episode ?? ep.title ?? `Episode ${idx + 1}`;
-                const epSlug  = ep.slug ?? ep.episodeId ?? '';
-                return (
-                  <Link
-                    key={epSlug || idx}
-                    to={`/watch/${epSlug}?provider=donghua`}
-                    className="episode-item"
-                    aria-label={`Tonton ${epTitle}`}
-                  >
-                    <span className="episode-title">{epTitle}</span>
-                    {ep.date && <span className="episode-date">{ep.date}</span>}
-                  </Link>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
-
-      {episodes.length === 0 && (
-        <div className="empty-state">
-          <p>Episode list tidak tersedia</p>
-          <p className="error-hint">Detail lengkap mungkin belum tersedia dari API</p>
-        </div>
-      )}
-    </article>
-  );
+  return <Detail key={slug} slug={slug} donghua={result.donghua} />;
 };
 
 export default DonghuaDetail;

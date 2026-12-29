@@ -1,11 +1,10 @@
-import { createHistoryStore, formatTime } from './historyFactory';
+import { createHistoryStore } from './historyFactory.js';
 
-const store = createHistoryStore('mrfunk_komik_history', 100, { idField: 'komikSlug' });
+export const komikHistory = createHistoryStore('mrfunk_komik_history', 100, { idField: 'komikSlug' });
 
 /**
- * Parse chapter number from chapter slug.
- * e.g. "chapter-1", "chapter-1-2", "chapter-1.5" -> "1" or "1-2" or "1.5"
- * Westmanga slugs carry a trailing "-bahasa-indonesia" suffix (stripped first).
+ * Chapter number from a chapter slug: "nano-machine-chapter-12-5" -> "12-5".
+ * Slugs saved from Westmanga end in "-bahasa-indonesia", stripped first.
  * @param {string} chapterSlug
  * @returns {string|null}
  */
@@ -15,43 +14,21 @@ export const parseChapterNum = (chapterSlug) => {
 };
 
 /**
- * Get last read item for a komik slug.
- * Returns item or null if not found.
- * @param {string} komikSlug
- * @returns {Object|null}
+ * Remember the reading position. An unknown `komikTitle` is left out so it
+ * never erases the one saved earlier.
  */
-export const getKomikLastRead = (komikSlug) => {
-  if (typeof window === 'undefined' || !komikSlug) return null;
-  try {
-    const history = store.getHistory();
-    const item = history.find((h) => h.komikSlug === komikSlug);
-    return item || null;
-  } catch {
-    return null;
-  }
+export const saveReadingPosition = ({
+  komikSlug, chapterSlug, chapterTitle, nextChapterSlug, page, totalImages, komikTitle, poster,
+}) => {
+  komikHistory.addToHistory({
+    komikSlug,
+    chapterSlug,
+    chapterTitle,
+    nextChapterSlug: nextChapterSlug ?? '',
+    totalImages,
+    lastPageIndex: page,
+    scrollProgress: totalImages > 0 ? ((page + 1) / totalImages) * 100 : 0,
+    poster,
+    ...(komikTitle ? { komikTitle } : {}),
+  });
 };
-
-/**
- * Custom addKomikHistory that handles scrollProgress clamp 0-100
- * and ensures merge by komikSlug updates chapter info.
- */
-export const addKomikHistory = (item) => {
-  if (typeof window === 'undefined' || !item?.komikSlug) return;
-
-  // Clamp scrollProgress to 0-100
-  if (item.scrollProgress !== undefined) {
-    item.scrollProgress = Math.max(0, Math.min(100, item.scrollProgress));
-  }
-
-  // Ensure chapter info is preserved on merge
-  if (item.chapterInfo && item.chapterInfo.chapterSlug) {
-    item.chapter = parseChapterNum(item.chapterInfo.chapterSlug) || item.chapter;
-  }
-
-  store.addToHistory(item);
-};
-
-export const getKomikHistory = store.getHistory;
-export const updateKomikProgress = store.updateProgress;
-export const clearKomikHistory = store.clearHistory;
-export { formatTime };

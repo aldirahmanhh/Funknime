@@ -1,0 +1,26 @@
+.rail { min-width: 0; }
+.rail .section-header { align-items: center; margin-bottom: var(--space-2); min-height: 44px; }
+.rail__controls { display: flex; align-items: center; gap: var(--space-3); }
+.rail__arrows { display: none; }
+@media (hover: hover) and (min-width: 900px) { .rail__arrows { display: flex; } }
+
+/* The track bleeds to the screen edges while its first item stays aligned. */
+.rail__track {
+  display: grid; grid-auto-flow: column; gap: var(--space-4);
+  margin-inline: calc(-1 * var(--gutter)); padding: 4px var(--gutter);
+  overflow-x: auto; overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity; scroll-padding-inline: var(--gutter);
+  scrollbar-width: none;
+}
+.rail__track::-webkit-scrollbar { display: none; }
+.rail__track > * { scroll-snap-align: start; min-width: 0; }
+.rail__track--poster { grid-auto-columns: clamp(118px, 12.5vw, 188px); }
+.rail__track--rank { grid-auto-columns: clamp(168px, 17vw, 250px); }
+.rail__track--wide { grid-auto-columns: clamp(270px, 25vw, 360px); }
+
+.rail__title-skeleton { width: 220px; height: 26px; margin-bottom: var(--space-4); }
+.rail__poster-skeleton { aspect-ratio: 2 / 3; }
+
+@media (max-width: 639px) {
+  .rail__track { gap: var(--space-3); }
+}

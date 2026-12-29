@@ -1,110 +1,31 @@
-import { useState, useEffect } from 'react';
+import { useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { animeAPI } from '../services/api';
-import AnimeCard from './AnimeCard';
+import { usePageMeta } from '../hooks/usePageMeta';
+import DonghuaListPage from './DonghuaListPage';
+
+const PAGE_SIZE_HINT = 10;
 
 const DonghuaGenreFilter = () => {
   const { slug } = useParams();
-  const [donghua, setDonghua] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [page, setPage] = useState(1);
+  const name = slug.replace(/-/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase());
+  usePageMeta({ title: `Donghua ${name} Sub Indo`, description: `Daftar donghua ${name} subtitle Indonesia di MrFunk.` });
 
-  useEffect(() => {
-    const fetchDonghua = async () => {
-      try {
-        setLoading(true);
-        const response = await animeAPI.getDonghuaByGenre(slug, page);
-        const donghuaList = response?.data || [];
-        setDonghua(donghuaList);
-      } catch (err) {
-        setError(err?.message ?? 'Gagal memuat donghua');
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchDonghua();
-  }, [slug, page]);
-
-  const genreName = slug.replace(/-/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-
-  if (loading) {
-    return (
-      <div className="loading-container main-container">
-        <div className="spinner" />
-        <p>Memuat donghua...</p>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="error-container main-container">
-        <p className="error-message">{error}</p>
-        <Link to="/donghua-genres" className="btn btn-primary">
-          Kembali ke Genre
-        </Link>
-      </div>
-    );
-  }
+  const fetchPage = useCallback(async (page, options) => {
+    const items = (await animeAPI.getDonghuaByGenre(slug, page, options))?.data ?? [];
+    return { items, hasMore: items.length >= PAGE_SIZE_HINT };
+  }, [slug]);
 
   return (
-    <div className="main-container">
-      <nav className="breadcrumb">
-        <Link to="/">Home</Link>
-        <span>/</span>
-        <Link to="/donghua-genres">Genre</Link>
-        <span>/</span>
-        <span>{genreName}</span>
+    <DonghuaListPage
+      title={`Donghua ${name}`}
+      fetchPage={fetchPage}
+      emptyText="Tidak ada donghua di genre ini."
+    >
+      <nav className="filter-tabs" aria-label="Genre lain">
+        <Link to="/donghua-genres" className="filter-tab">Semua genre donghua</Link>
       </nav>
-
-      <header className="page-header">
-        <h1 className="main-title">{genreName}</h1>
-        <p className="subtitle">{donghua.length} donghua</p>
-      </header>
-
-      {donghua.length > 0 ? (
-        <div className="anime-grid">
-          {donghua.map((item, idx) => (
-            <AnimeCard
-              key={item.slug || idx}
-              anime={{
-                ...item,
-                animeId: item.slug,
-                title: item.title,
-                poster: item.poster,
-                status: item.status,
-                type: item.type,
-                provider: 'donghua',
-              }}
-              index={idx}
-              providerHint="Donghua"
-            />
-          ))}
-        </div>
-      ) : (
-        <div className="empty-state">
-          <p>Tidak ada donghua di genre ini</p>
-          <Link to="/donghua-genres" className="btn btn-primary">
-            Browse Genre Lain
-          </Link>
-        </div>
-      )}
-
-      <div className="pagination">
-        {page > 1 && (
-          <button className="btn btn-secondary" onClick={() => setPage(page - 1)}>
-            ← Previous
-          </button>
-        )}
-        <span className="btn">Page {page}</span>
-        {donghua.length >= 10 && (
-          <button className="btn btn-primary" onClick={() => setPage(page + 1)}>
-            Next →
-          </button>
-        )}
-      </div>
-    </div>
+    </DonghuaListPage>
   );
 };
 
