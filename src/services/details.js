@@ -3,10 +3,15 @@ import { animeAPI, APIError } from './api.js';
 
 export const ANIME_PROVIDERS = [
   { id: 'otakudesu', label: 'Otakudesu', fetchDetail: animeAPI.getAnimeDetail, fetchEpisode: animeAPI.getEpisodeDetail },
-  { id: 'samehadaku', label: 'Samehadaku', fetchDetail: animeAPI.getAnimeDetailSamehadaku, fetchEpisode: animeAPI.getEpisodeDetailSamehadaku },
+  { id: 'animekompi', label: 'Animekompi', fetchDetail: animeAPI.getAnimeDetailKompi, fetchEpisode: animeAPI.getEpisodeDetailKompi },
   { id: 'stream', label: 'Stream', fetchDetail: animeAPI.getAnimeDetailStream, fetchEpisode: animeAPI.getEpisodeDetailStream },
+  { id: 'samehadaku', label: 'Samehadaku', fetchDetail: animeAPI.getAnimeDetailSamehadaku, fetchEpisode: animeAPI.getEpisodeDetailSamehadaku },
 ];
 export const providerById = (id) => ANIME_PROVIDERS.find((p) => p.id === id);
+
+/** Sources a visitor can choose between. Only Animekompi carries donghua too. */
+const DONGHUA_SOURCES = [{ id: 'donghua', label: 'Anichin' }, providerById('animekompi')];
+export const sourcesFor = (provider) => (provider === 'donghua' ? DONGHUA_SOURCES : ANIME_PROVIDERS);
 
 /**
  * Detail of an anime, asking the preferred provider first. Resolves to null

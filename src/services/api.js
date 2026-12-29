@@ -41,6 +41,60 @@ export const normalizeStreamDetail = (payload) => {
   };
 };
 
+// Animekompi: `episodes[].slug`, genres as { name, slug }, ISO dates. Batch
+// archives sit in the episode list as number 0.
+const kompiDate = (value) => {
+  const date = new Date(value ?? NaN);
+  return Number.isNaN(date.getTime()) ? null
+    : date.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Jakarta' });
+};
+export const normalizeKompiEpisodes = (list) => (Array.isArray(list) ? list : [])
+  .filter((ep) => ep?.slug && !/\bbatch\b/i.test(`${ep.title ?? ''} ${ep.slug}`))
+  .map((ep) => ({
+    title: ep.title || `Episode ${ep.num ?? ep.number}`,
+    eps: ep.num ?? ep.number,
+    date: kompiDate(ep.date),
+    episodeId: ep.slug,
+  }));
+
+export const normalizeKompiDetail = (payload) => {
+  const d = payload?.data;
+  if (!d?.title) return payload;
+  const episodeList = normalizeKompiEpisodes(d.episodes);
+  return {
+    ...payload,
+    data: {
+      title: d.title,
+      japanese: d.alter_title,
+      poster: d.poster,
+      score: d.rating,
+      type: d.type,
+      status: d.status,
+      duration: d.duration,
+      aired: [d.season, d.year].filter(Boolean).join(' '),
+      studios: d.studio,
+      episodes: episodeList.length,
+      episodeList,
+      genreList: (Array.isArray(d.genres) ? d.genres : []).map((g) => ({ title: g.name })),
+      synopsis: { paragraphs: d.synopsis ? [d.synopsis] : [] },
+    },
+  };
+};
+
+export const normalizeKompiSearch = (payload) => ({
+  ...payload,
+  data: {
+    animeList: (Array.isArray(payload?.data) ? payload.data : []).filter((a) => a?.slug).map((a) => ({
+      animeId: a.slug,
+      title: a.title,
+      poster: a.poster,
+      score: a.rating,
+      provider: 'animekompi',
+      isDonghua: (a.genres ?? []).some((g) => g.slug === 'donghua'),
+    })),
+  },
+});
+
 // The full title list marks airing shows inside the title itself.
 export const normalizeTitleList = (payload) => ({
   ...payload,
@@ -57,6 +111,7 @@ const SEARCH_PATH = {
   otakudesu: (q) => `/search/${enc(q)}`,
   samehadaku: (q) => `/samehadaku/search?q=${enc(q)}`,
   stream: (q) => `/stream/search/${enc(q)}`,
+  animekompi: (q) => `/animekompi/search?q=${enc(q)}`,
   donghua: (q) => `/search/${enc(q)}`,
 };
 
@@ -85,15 +140,21 @@ export const animeAPI = {
   getAnimeDetailStream: async (slug, o) => normalizeStreamDetail(await anime(`/stream/anime/${enc(slug)}`, o)),
   getEpisodeDetailStream: (slug) => anime(`/stream/episode/${enc(slug)}`, PRIORITY),
 
+  // Animekompi (anime and donghua)
+  getAnimeDetailKompi: async (slug, o) => normalizeKompiDetail(await anime(`/animekompi/detail/${enc(slug)}`, o)),
+  getEpisodeDetailKompi: (slug) => anime(`/animekompi/episode/${enc(slug)}`, PRIORITY),
+
   // Cross-provider
-  search: (keyword, provider = 'otakudesu', o) =>
-    (provider === 'donghua' ? donghua : anime)(SEARCH_PATH[provider](keyword), o),
+  search: async (keyword, provider = 'otakudesu', o) => {
+    const body = await (provider === 'donghua' ? donghua : anime)(SEARCH_PATH[provider](keyword), o);
+    return provider === 'animekompi' ? normalizeKompiSearch(body) : body;
+  },
   getGenres: (provider = 'otakudesu', o) => anime(GENRE_LIST_PATH[provider], o),
   getAnimeByGenre: (id, provider = 'otakudesu', o) => anime(`${GENRE_LIST_PATH[provider]}/${enc(id)}`, o),
 
   // Resolve one server entry to a playable URL through its OWN provider
-  // endpoint (never cross-call). Inline-URL entries (stream, donghua) need
-  // no /server call and play directly. Returns the URL string or null.
+  // endpoint (never cross-call). Inline-URL entries (stream, animekompi,
+  // donghua) need no /server call and play directly. Returns the URL or null.
   resolveServerUrl: async (provider, server) => {
     if (server?.url) return server.url;
     const href = String(server?.href || '');

@@ -3,11 +3,11 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import { usePageMeta } from '../hooks/usePageMeta';
 import { useUserData } from '../hooks/useUserData';
 import { animeAPI } from '../services/api';
-import { ANIME_PROVIDERS, providerById } from '../services/details';
+import { ANIME_PROVIDERS, providerById, sourcesFor } from '../services/details';
 import { findSameEpisode, loadEpisode } from '../services/episodes';
 import { watchPath } from '../utils/continueList';
 import { fallbackServers, isProxied, isProxiedServer, isVideoFile, playableUrl } from '../utils/embeds';
-import { parseEpisodeNumber } from '../utils/episode';
+import { parseEpisodeNumber, stripEpisodeSuffix } from '../utils/episode';
 import { animeEpisodeItems, donghuaEpisodeItems, withHistory } from '../utils/episodeItems';
 import { isJunkHistoryEntry } from '../utils/historyFactory';
 import { animeListId, markSeen, markStarted } from '../utils/myList';
@@ -101,7 +101,7 @@ const Episode = ({ episode }) => {
   const history = historyOf(episode);
 
   const [playback, setPlayback] = useState(() => initialPlayback(episode));
-  const [detail, setDetail] = useState(null);
+  const [detail, setDetail] = useState(episode.detail ?? null);
   const [pending, setPending] = useState(null);
   const [notice, setNotice] = useState(null);
   const [ended, setEnded] = useState(false);
@@ -121,9 +121,9 @@ const Episode = ({ episode }) => {
 
   useEffect(() => () => { requestSeq.current += 1; }, []);
 
-  // Title, poster and episode list. The donghua answer already has them.
+  // Title, poster and episode list, unless the episode answer had them.
   useEffect(() => {
-    if (provider === 'donghua') return undefined;
+    if (provider === 'donghua' || episode.detail) return undefined;
     const ctrl = new AbortController();
     providerById(provider).fetchDetail(animeId, { signal: ctrl.signal }).then(
       (res) => {
@@ -202,9 +202,7 @@ const Episode = ({ episode }) => {
       }
     }
     setPending(null);
-    setNotice(provider === 'donghua'
-      ? 'Server untuk episode ini tidak bisa diputar. Coba server lain atau kembali nanti.'
-      : 'Server untuk episode ini tidak bisa diputar. Coba server atau sumber lain.');
+    setNotice('Server untuk episode ini tidak bisa diputar. Coba server atau sumber lain.');
   };
 
   const openServer = (server, quality) => {
@@ -362,16 +360,14 @@ const Episode = ({ episode }) => {
         </div>
 
         <section className="sources" aria-label="Pilihan server">
-          {provider !== 'donghua' && (
-            <Choice label="Sumber">
-              {ANIME_PROVIDERS.map((p) => (
-                <button key={p.id} type="button" className={`filter-tab${p.id === provider ? ' active' : ''}`} aria-pressed={p.id === provider}
-                  disabled={Boolean(pending)} onClick={() => { if (p.id !== provider) switchProvider(p.id); }}>
-                  {p.label}
-                </button>
-              ))}
-            </Choice>
-          )}
+          <Choice label="Sumber">
+            {sourcesFor(provider).map((p) => (
+              <button key={p.id} type="button" className={`filter-tab${p.id === provider ? ' active' : ''}`} aria-pressed={p.id === provider}
+                disabled={Boolean(pending)} onClick={() => { if (p.id !== provider) switchProvider(p.id); }}>
+                {p.label}
+              </button>
+            ))}
+          </Choice>
           {qualities.length > 1 && (
             <Choice label="Kualitas">
               {qualities.map((q) => (
@@ -440,7 +436,7 @@ const OtherSources = ({ failed, title, number }) => {
   return (
     <>
       <div className="error-actions">
-        {ANIME_PROVIDERS.filter((p) => p.id !== failed).map((p) => (
+        {sourcesFor(failed).filter((p) => p.id !== failed).map((p) => (
           <button key={p.id} type="button" className="btn" disabled={Boolean(pending)} onClick={() => open(p)}>Tonton di {p.label}</button>
         ))}
       </div>
@@ -489,9 +485,12 @@ const Watch = () => {
   }
   if (current.error) {
     const missing = current.error.statusCode === 404 || /tidak ditemukan/.test(current.error.message);
-    const title = state?.title ?? animeHistory.find(episodeId)?.animeTitle;
+    // Donghua ids spell out the title; anime ids are often abbreviations.
+    const title = state?.title ?? (hint === 'donghua'
+      ? stripEpisodeSuffix(episodeId.replace(/-/g, ' '))
+      : animeHistory.find(episodeId)?.animeTitle);
     const number = parseEpisodeNumber(episodeId);
-    const movable = hint !== 'donghua' && title && number != null && current.error.statusCode !== 429;
+    const movable = title && number != null && current.error.statusCode !== 429;
     return (
       <div className="error-container main-container" role="alert">
         <div className="error-icon" aria-hidden="true"><Icon name={missing ? 'search' : 'alert'} size={28} /></div>

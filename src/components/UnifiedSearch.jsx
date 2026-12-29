@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useUserData } from '../hooks/useUserData';
 import { animeAPI, comicAPI } from '../services/api';
-import { mergeAnimeLists } from '../utils/animeUtils';
+import { addUnlisted, mergeAnimeLists } from '../utils/animeUtils';
 import { addSearch, clearSearches, getSearches } from '../utils/searchHistory';
 import AnimeCard from './AnimeCard';
 import ComicCard from './ComicCard';
@@ -19,14 +19,17 @@ const searchEverything = async (query, options) => {
   const settled = await Promise.allSettled([
     animeAPI.search(query, 'otakudesu', options),
     animeAPI.search(query, 'samehadaku', options),
+    animeAPI.search(query, 'animekompi', options),
     animeAPI.search(query, 'donghua', options),
     comicAPI.searchComics(query, options),
   ]);
-  const [otaku, same, donghua, komik] = settled.map((r) => (r.status === 'fulfilled' ? r.value : null));
+  const [otaku, same, kompi, donghua, komik] = settled.map((r) => (r.status === 'fulfilled' ? r.value : null));
+  const kompiList = kompi?.data.animeList ?? [];
+  const donghuaList = (Array.isArray(donghua?.data) ? donghua.data : []).map((item) => ({ ...item, provider: 'donghua' }));
   return {
     results: {
-      anime: mergeAnimeLists(otaku?.data?.animeList, same?.data?.animeList),
-      donghua: Array.isArray(donghua?.data) ? donghua.data : [],
+      anime: addUnlisted(mergeAnimeLists(otaku?.data?.animeList, same?.data?.animeList), kompiList.filter((a) => !a.isDonghua)),
+      donghua: addUnlisted(donghuaList, kompiList.filter((a) => a.isDonghua)),
       komik: komik?.items ?? [],
     },
     // "Not found" is an answer; anything else means a source is down.
@@ -35,9 +38,10 @@ const searchEverything = async (query, options) => {
   };
 };
 
+const animeCard = (item) => <AnimeCard key={`${item.provider}:${item.animeId ?? item.slug}`} anime={item} />;
 const renderCard = {
-  anime: (item) => <AnimeCard key={`${item.provider}:${item.animeId}`} anime={item} />,
-  donghua: (item) => <AnimeCard key={item.slug} anime={{ ...item, provider: 'donghua' }} />,
+  anime: animeCard,
+  donghua: animeCard,
   komik: (item) => <ComicCard key={item.slug} comic={item} />,
 };
 

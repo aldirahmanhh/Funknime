@@ -46,13 +46,13 @@ const Detail = ({ slug, donghua }) => {
           <>
             {resume
               ? <Link to={resume.to} className="btn btn-primary btn--lg"><Icon name="play" /> Lanjut {resume.label}</Link>
-              : first && <Link to={first.to} className="btn btn-primary btn--lg"><Icon name="play" /> Tonton Episode {first.number ?? 1}</Link>}
+              : first && <Link to={first.to} state={{ title }} className="btn btn-primary btn--lg"><Icon name="play" /> Tonton Episode {first.number ?? 1}</Link>}
             <ListButton kind="donghua" size="btn--lg" entry={{ id: slug, title, poster, latest }} />
           </>
         )}
       />
       <div className="main-container">
-        {items.length > 0 && <EpisodeList items={withHistory(items, history)} currentId={resume?.id} />}
+        {items.length > 0 && <EpisodeList items={withHistory(items, history)} currentId={resume?.id} linkState={{ title }} />}
         {similar.length > 0 && (
           <Rail title="Mirip dengan ini">
             {similar.map((d) => <AnimeCard key={d.slug} anime={{ ...d, provider: 'donghua' }} />)}

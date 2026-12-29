@@ -19,7 +19,7 @@
 
 ## Apa ini?
 
-MrFunk ngambil data dari beberapa provider anime & komik (Otakudesu, Samehadaku, BacaKomik, dll) lewat satu API, terus nampilin semuanya di satu website yang enak dipake.
+MrFunk ngambil data dari beberapa provider anime & komik (Otakudesu, Animekompi, Samehadaku, BacaKomik, dll) lewat satu API, terus nampilin semuanya di satu website yang enak dipake.
 
 Fitur utamanya:
 - **Multi-provider** — otomatis fallback kalau satu server mati

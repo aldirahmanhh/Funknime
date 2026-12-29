@@ -59,6 +59,12 @@ export const mergeProviderLists = (
   return Array.from(map.values());
 };
 
+/** `list` followed by the items of `extra` whose title it does not have yet. */
+export const addUnlisted = (list, extra) => {
+  const known = new Set(list.map(normalizeKey));
+  return [...list, ...extra.filter((item) => !known.has(normalizeKey(item)))];
+};
+
 /**
  * Backward-compatible alias for code that imports `mergeAnimeLists`
  * with the default Otakudesu/Samehadaku pairing.
