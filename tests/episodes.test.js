@@ -1,8 +1,29 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeEpisode, providerOrder, titleMatchScore } from '../src/services/episodes.js';
+import { loadEpisode, normalizeEpisode, providerOrder, titleMatchScore } from '../src/services/episodes.js';
 import { isProxied, isVideoFile, playableUrl } from '../src/utils/embeds.js';
 import { animeEpisodeItems, donghuaEpisodeItems, numberLabel, withHistory } from '../src/utils/episodeItems.js';
+
+const answerWith = (statusOf) => {
+  const asked = [];
+  globalThis.fetch = async (url) => {
+    asked.push(url);
+    return new Response('{}', { status: statusOf(url) });
+  };
+  return asked;
+};
+
+test('an outage of the hinted provider is reported as is, without asking the others', async () => {
+  const asked = answerWith((url) => (url.includes('/samehadaku/') ? 502 : 503));
+  await assert.rejects(loadEpisode('x-episode-1', 'samehadaku'), (e) => e.statusCode === 502);
+  assert.equal(asked.length, 1);
+});
+
+test('an unknown id is still looked up on the other providers', async () => {
+  const asked = answerWith(() => 404);
+  await assert.rejects(loadEpisode('y-episode-1', 'otakudesu'), (e) => e.statusCode === 404);
+  assert.equal(asked.length, 3);
+});
 
 test('an anime link never asks the donghua endpoint', () => {
   assert.deepEqual(providerOrder('naruto-episode-1', 'samehadaku'), ['samehadaku', 'otakudesu', 'stream']);

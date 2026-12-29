@@ -6,3 +6,4 @@ globalThis.window = { localStorage: {
   setItem: (k, v) => memory.set(k, String(v)),
   removeItem: (k) => memory.delete(k),
 } };
+globalThis.localStorage = globalThis.window.localStorage;

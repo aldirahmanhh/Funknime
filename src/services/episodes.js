@@ -120,7 +120,11 @@ export const loadEpisode = async (episodeId, hint) => {
       const episode = await fetchEpisode(provider, episodeId);
       if (episode) return episode;
     } catch (err) {
-      failure = err;
+      // The id belongs to the hinted provider. While that one is down, the
+      // others would only answer an id they do not know, at the cost of two
+      // requests and the real reason.
+      if (err.statusCode === 429 || (provider === hint && err.statusCode !== 404)) throw err;
+      if (!failure || failure.statusCode === 404) failure = err;
     }
   }
   throw failure ?? new Error('Episode tidak ditemukan.');
@@ -141,8 +145,8 @@ export const titleMatchScore = (query, candidate) => {
   return q.filter((t) => c.has(t)).length / Math.max(q.length, c.size);
 };
 
-export const searchTitles = async (query, provider) => {
-  const data = (await animeAPI.search(query, provider))?.data;
+export const searchTitles = async (query, provider, options) => {
+  const data = (await animeAPI.search(query, provider, options))?.data;
   return provider === 'stream' ? (Array.isArray(data) ? data : []) : data?.animeList ?? [];
 };
 
@@ -152,10 +156,13 @@ export const findSameEpisode = async (target, { title, number }) => {
   if (number == null) throw new Error('Nomor episode tidak dikenali, jadi tidak bisa pindah sumber.');
 
   let items = await searchTitles(title, target);
-  // "sakamoto days part 2" finds nothing where "sakamoto days" does.
+  // "sakamoto days part 2" finds nothing where "sakamoto days" does. Three
+  // shorter tries at most: a long title must not eat the request limit.
   const words = titleTokens(title);
-  for (let n = words.length - 1; n >= 2 && items.length === 0; n -= 1) {
-    items = await searchTitles(words.slice(0, n).join(' '), target);
+  const lengths = new Set([words.length - 1, Math.ceil(words.length / 2), 2]);
+  for (const n of lengths) {
+    if (items.length > 0) break;
+    if (n >= 2 && n < words.length) items = await searchTitles(words.slice(0, n).join(' '), target);
   }
   const [best] = items
     .map((item) => ({ id: item.slug ?? item.animeId, score: titleMatchScore(title, item.title) }))
