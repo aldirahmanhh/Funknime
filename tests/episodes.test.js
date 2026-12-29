@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadEpisode, normalizeEpisode, providerOrder, titleMatchScore } from '../src/services/episodes.js';
-import { isProxied, isVideoFile, playableUrl } from '../src/utils/embeds.js';
+import { fallbackServers, isProxied, isProxiedServer, isVideoFile, playableUrl } from '../src/utils/embeds.js';
 import { animeEpisodeItems, donghuaEpisodeItems, numberLabel, withHistory } from '../src/utils/episodeItems.js';
 
 const answerWith = (statusOf) => {
@@ -69,6 +69,21 @@ test('blocked hosts go through the proxy, look-alikes do not', () => {
   assert.equal(isVideoFile('https://v.example/a.mp4?token=1'), true);
   assert.equal(isVideoFile('https://v.example/embed/a'), false);
   assert.equal(playableUrl('https://www.youtube.com/watch?v=abc-1'), 'https://www.youtube.com/embed/abc-1');
+});
+
+test('fallback covers every other server once, nearest first', () => {
+  const quality = (title, ...names) => ({ title, servers: names.map((name) => ({ title: name, serverId: `${title}${name}` })) });
+  const list = [quality('360p', 'vidhide'), quality('480p', 'ondesu', 'filedon', 'mega'), quality('720p', 'ondesuhd')];
+  const names = (server) => fallbackServers(list, '480p', server).map((c) => `${c.quality} ${c.server.title}`);
+  assert.deepEqual(names(list[1].servers[1]), ['480p mega', '360p vidhide', '720p ondesuhd', '480p ondesu']);
+  assert.deepEqual(names(null), ['480p ondesu', '480p filedon', '480p mega', '360p vidhide', '720p ondesuhd']);
+});
+
+test('servers behind the proxy are known by label until their URL is', () => {
+  assert.deepEqual(['ondesu', 'ondesuhd ', 'updesu', 'odstream', 'vidhide', 'filedon', 'mega'].map((title) => isProxiedServer({ title })),
+    [true, true, true, true, false, false, false]);
+  assert.equal(isProxiedServer({ title: 'Server', url: 'https://desustream.info/x' }), true);
+  assert.equal(isProxiedServer({ title: 'ondesu', url: 'https://filedon.co/embed/x' }), false);
 });
 
 test('episode lists run oldest first and carry what was watched', () => {

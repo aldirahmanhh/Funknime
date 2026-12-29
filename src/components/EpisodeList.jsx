@@ -8,6 +8,7 @@ const RANGE = 50;
 /**
  * Number tiles for episodes or chapters.
  * `items`, oldest first: { id, number, title, date, to, progress?, opened? }
+ * `linkState` goes along with every link.
  */
 const EpisodeList = ({ items, currentId, unit = 'Episode', linkState }) => {
   const headingId = useId();

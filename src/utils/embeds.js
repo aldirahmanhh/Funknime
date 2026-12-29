@@ -18,6 +18,22 @@ const isBlocked = (url) => {
 
 export const isProxied = (url) => url.startsWith(PROXY_PATH);
 
+/** Labels of Otakudesu servers on those hosts. Their URL costs a request to learn. */
+const PROXIED_LABEL = /desu|^odstream|^odcdn|^arcg/i;
+export const isProxiedServer = ({ url, title }) => (url ? isBlocked(url) : PROXIED_LABEL.test(title));
+
+/**
+ * What to try after `server`, best first: the rest of its quality, the other
+ * qualities, then the servers before it. Items: { server, quality }.
+ */
+export const fallbackServers = (qualities, qualityTitle, server) => {
+  const inQuality = (q) => q.servers.map((s) => ({ server: s, quality: q.title }));
+  const same = qualities.filter((q) => q.title === qualityTitle).flatMap(inQuality);
+  const others = qualities.filter((q) => q.title !== qualityTitle).flatMap(inQuality);
+  const at = same.findIndex((c) => c.server === server);
+  return [...same.slice(at + 1), ...others, ...same.slice(0, Math.max(at, 0))];
+};
+
 export const isVideoFile = (url) =>
   url.startsWith('blob:') || (!isProxied(url) && /\.(mp4|m3u8|webm|mkv|ogv|mov)$/i.test(url.split(/[?#]/)[0]));
 

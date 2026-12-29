@@ -115,7 +115,8 @@ const isDeadVideoUrl = (url) => {
 // Dead-source notice: same-origin page that tells the parent player (via
 // postMessage) to auto-advance to the next server, and shows a friendly
 // message in case the user stays on this server.
-const renderDeadSourceHtml = () =>
+// `blocked` means the host refused this proxy, so its other servers will too.
+const renderDeadSourceHtml = (blocked = false) =>
   `<!DOCTYPE html>
 <html lang="id">
 <head>
@@ -138,7 +139,7 @@ const renderDeadSourceHtml = () =>
       var sent = false;
       var signal = function() {
         if (sent) return; sent = true;
-        try { window.parent.postMessage({ type: 'funknime:dead-source' }, window.location.origin); } catch (e) {}
+        try { window.parent.postMessage({ type: 'funknime:dead-source', blocked: ${blocked} }, window.location.origin); } catch (e) {}
       };
       signal();
       setTimeout(signal, 1500);
@@ -488,6 +489,7 @@ const injectFallbacks = (html, embedUrl) => {
   return `${injections}${html}`;
 };
 
+/** { status, body }: `body` is null on failure, `status` 0 when there was no answer. */
 async function fetchUpstream(url, referer) {
   try {
     const res = await safeFetch(new URL(url), {
@@ -495,11 +497,14 @@ async function fetchUpstream(url, referer) {
       timeoutMs: FETCH_TIMEOUT_MS,
       headers: { 'User-Agent': PROBE_UA, Accept: 'text/html,application/json,*/*;q=0.8', Referer: referer },
     });
-    if (!res.ok) return null;
-    return (await readCapped(res, MAX_BODY_BYTES))?.toString('utf8') ?? null;
+    if (!res.ok) {
+      await res.body?.cancel();
+      return { status: res.status, body: null };
+    }
+    return { status: res.status, body: (await readCapped(res, MAX_BODY_BYTES))?.toString('utf8') ?? null };
   } catch {
-    // Network error, timeout or blocked redirect: caller answers 502.
-    return null;
+    // Network error, timeout or blocked redirect.
+    return { status: 0, body: null };
   }
 }
 
@@ -547,7 +552,7 @@ export default async function handler(req, res) {
     const upstream = new URL(embedUrl);
     upstream.searchParams.set('mode', 'json');
     upstream.searchParams.set('_', firstParam(req.query._) || String(Date.now()));
-    const body = await fetchUpstream(upstream, embedUrl);
+    const { body } = await fetchUpstream(upstream, embedUrl);
     if (body == null) return res.status(502).json({ error: 'Upstream fetch failed' });
     res.setHeader('Content-Type', 'application/json');
     // The sandboxed page has an opaque origin, so this read is cross-origin.
@@ -557,8 +562,14 @@ export default async function handler(req, res) {
     return res.status(200).send(body);
   }
 
-  const html = await fetchUpstream(embedUrl, 'https://otakudesu.blog/');
-  if (html == null) return res.status(502).json({ error: 'Upstream fetch failed' });
+  const { status, body: html } = await fetchUpstream(embedUrl, 'https://otakudesu.blog/');
+  if (html == null) {
+    // The visitor sees this answer inside the player: it must be a page that
+    // makes the watch page move on, not an error body.
+    logError('Upstream refused:', parsed.hostname, status);
+    res.setHeader('X-Upstream-Status', String(status));
+    return sendHtml(res, renderDeadSourceHtml(status !== 404));
+  }
 
   // Direct video (odcloud/googlevideo/archive MP4) plays instantly without heavy
   // third-party player JS. The URL plays from the viewer's browser, but a

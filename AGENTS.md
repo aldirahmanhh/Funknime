@@ -84,6 +84,10 @@ Operational notes for OpenCode sessions on this repo.
 - `api/_lib/safeFetch.js` — shared by both proxies: checks the host allowlist
   on every redirect hop and caps body size. Never fetch a user-supplied URL
   without it.
+- desustream answers a home connection but failed for the live Vercel proxy,
+  so "works on localhost" proves nothing for the `ondesu*`/`od*` servers. The
+  proxy then sends a `dead-source` page (`blocked: true`, status in
+  `X-Upstream-Status`) and `Watch` moves on to servers that need no proxy.
 - `api/desustream-page.js` — re-serves third-party player HTML from our domain.
   Its CSP `sandbox allow-scripts` keeps that HTML in an opaque origin; adding
   `allow-same-origin` would hand it our users' storage. It talks to `Watch`
