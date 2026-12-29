@@ -2,7 +2,7 @@ import { animeAPI } from './api.js';
 
 /**
  * Every anime title, downloaded once and searched locally. Typing must not
- * spend the provider's request limit (40 per minute).
+ * spend the provider's request limit.
  */
 const fold = (text) => String(text ?? '')
   .normalize('NFKD')

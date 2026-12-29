@@ -172,8 +172,17 @@ const Episode = ({ episode }) => {
     for (const candidate of servers.slice(servers.indexOf(server))) {
       setPending(`Memuat server ${candidate.title}`);
       setPlayback((p) => ({ ...p, quality: qualityTitle, server: candidate }));
-      const url = await animeAPI.resolveServerUrl(candidate.provider, candidate).catch(() => null);
+      let limited = null;
+      const url = await animeAPI.resolveServerUrl(candidate.provider, candidate).catch((err) => {
+        if (err.statusCode === 429) limited = err.message;
+        return null;
+      });
       if (seq !== requestSeq.current) return;
+      if (limited) {
+        setPending(null);
+        setNotice(limited);
+        return;
+      }
       if (url) {
         setPlayback((p) => ({ ...p, url: playableUrl(url, getStart()), nonce: p.nonce + 1, failed: false }));
         setPending(null);

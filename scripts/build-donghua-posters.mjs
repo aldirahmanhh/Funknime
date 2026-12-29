@@ -16,7 +16,7 @@ import { createMatcher, namesOf } from './donghuaMatch.mjs';
 const OUT = new URL('../src/data/donghuaPosters.json', import.meta.url);
 const SOURCE = 'https://www.sankavollerei.web.id/anime/donghua';
 const COVER_PREFIX = 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/';
-const PAUSE_MS = 2200; // under both upstream limits
+const PAUSE_MS = 3000; // 20 requests/minute; both sources allow 30
 const BLOCK_WAIT_MS = 90_000; // the source blocks bursts for about a minute
 
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });

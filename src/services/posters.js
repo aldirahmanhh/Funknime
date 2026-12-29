@@ -13,9 +13,9 @@ import { searchTitles, titleMatchScore } from './episodes.js';
  * fails. Donghua is absent: its posters come from src/data/donghuaPosters.json.
  */
 
-// Old histories can hold many such titles. Spacing them out leaves the request
-// limit to the pages the visitor opens meanwhile.
-const PAUSE_MS = 2000;
+// Old histories can hold many such titles. The request limit belongs to the
+// pages the visitor opens meanwhile.
+const BACKGROUND = { background: true };
 const MIN_SCORE = 0.6;
 
 const bestPoster = (items, title, broken) => items
@@ -53,8 +53,8 @@ const KINDS = {
       const title = stripEpisodeSuffix(saved);
       const own = providerById(provider) ?? ANIME_PROVIDERS[0];
       return firstPoster([
-        async () => unlessBroken((await own.fetchDetail(slug)).data?.poster, broken),
-        ...ANIME_PROVIDERS.map(({ id }) => async () => bestPoster(await searchTitles(title, id), title, broken)),
+        async () => unlessBroken((await own.fetchDetail(slug, BACKGROUND)).data?.poster, broken),
+        ...ANIME_PROVIDERS.map(({ id }) => async () => bestPoster(await searchTitles(title, id, BACKGROUND), title, broken)),
       ]);
     },
   },
@@ -65,8 +65,8 @@ const KINDS = {
       { read: () => getList('komik'), replace: (...args) => replaceListPoster('komik', ...args), keyOf: (e) => e.id },
     ],
     find: ({ slug, title }, broken) => firstPoster([
-      async () => unlessBroken((await comicAPI.getComicDetail(slug)).cover, broken),
-      async () => bestPoster((await comicAPI.searchComics(title)).items, title, broken),
+      async () => unlessBroken((await comicAPI.getComicDetail(slug, BACKGROUND)).cover, broken),
+      async () => bestPoster((await comicAPI.searchComics(title, BACKGROUND)).items, title, broken),
     ]),
   },
 };
@@ -99,7 +99,7 @@ export const recoverPoster = async (kind, item) => {
     return;
   }
   const search = queue.then(() => find(item, broken));
-  queue = search.then(() => new Promise((resolve) => { setTimeout(resolve, PAUSE_MS); }));
+  queue = search;
   const poster = await search;
   if (poster) save(poster);
 };

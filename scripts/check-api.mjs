@@ -9,7 +9,7 @@
 import { failureStatus } from '../src/services/http.js';
 
 const ROOT = 'https://www.sankavollerei.web.id';
-const PAUSE_MS = 2000;
+const PAUSE_MS = 3000; // 20 requests/minute; upstream allows 30 and bans repeat offenders
 
 const list = (pick) => (body) => pick(body)?.length > 0;
 const animeList = list((b) => b.data?.animeList);

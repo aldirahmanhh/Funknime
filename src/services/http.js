@@ -78,26 +78,66 @@ const writeCache = (url, data) => {
 };
 
 // ── Rate limiter ───────────────────────────────────────
-// Upstream allows 45 requests/minute. Browsing stops at 40 so playback
-// (priority) always has a few slots left.
-const NORMAL_LIMIT = 40;
-const PRIORITY_LIMIT = 45;
-const MAX_QUEUE_WAIT = 20 * SECOND;
-const sent = [];
+// Upstream allows 30 requests/minute per IP and bans for good after three
+// violations. Playback keeps slots that browsing cannot take, and background
+// work only runs while the visitor leaves most of the minute unused.
+const BACKGROUND_LIMIT = 10;
+const NORMAL_LIMIT = 20;
+const PRIORITY_LIMIT = 25;
+const MAX_QUEUE_WAIT = MINUTE;
+const BLOCK_WAIT = 90 * SECOND;
+
+// Kept in localStorage: a reload or a second tab spends the same allowance.
+const USAGE_KEY = 'fnk_api_usage';
+let usage = { sent: [], blockedUntil: 0 };
+let shared = true;
+
+const readUsage = (now) => {
+  if (shared) {
+    try {
+      usage = { sent: [], blockedUntil: 0, ...JSON.parse(localStorage.getItem(USAGE_KEY)) };
+    } catch {
+      shared = false; // storage unavailable: count for this page only
+    }
+  }
+  // Times ahead of the clock are left over from before it was corrected.
+  return {
+    sent: usage.sent.filter((at) => at <= now && now - at <= MINUTE),
+    blockedUntil: usage.blockedUntil - now <= BLOCK_WAIT ? usage.blockedUntil : 0,
+  };
+};
+
+const writeUsage = (next) => {
+  usage = next;
+  if (!shared) return;
+  try {
+    localStorage.setItem(USAGE_KEY, JSON.stringify(next));
+  } catch {
+    shared = false;
+  }
+};
 
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const abortError = () => new DOMException('Aborted', 'AbortError');
+const blockedError = (ms) =>
+  new APIError(`Terlalu banyak permintaan ke sumber data. Coba lagi dalam ${Math.ceil(ms / SECOND)} detik.`, 429);
 
-const acquireSlot = async (priority) => {
-  const limit = priority ? PRIORITY_LIMIT : NORMAL_LIMIT;
+/** Waits for a free slot. `job.limit` can rise and `job.callers` can drop meanwhile. */
+const acquireSlot = async (job) => {
   const deadline = Date.now() + MAX_QUEUE_WAIT;
   for (;;) {
+    // Everyone left the page that asked: do not spend a request on it.
+    if (job.callers === 0) throw abortError();
     const now = Date.now();
-    while (sent.length > 0 && now - sent[0] > MINUTE) sent.shift();
-    if (sent.length < limit) {
-      sent.push(now);
+    const { sent, blockedUntil } = readUsage(now);
+    if (now < blockedUntil) throw blockedError(blockedUntil - now);
+    if (sent.length < job.limit) {
+      writeUsage({ sent: [...sent, now], blockedUntil: 0 });
       return;
     }
-    if (now >= deadline) throw new APIError('Server sedang sibuk. Tunggu sebentar lalu coba lagi.', 429);
+    if (now >= deadline && job.limit > BACKGROUND_LIMIT) {
+      throw new APIError('Server sedang sibuk. Tunggu sebentar lalu coba lagi.', 429);
+    }
     await sleep(SECOND);
   }
 };
@@ -129,13 +169,14 @@ export const failureStatus = (httpStatus, body) => {
   return nested ? Number(nested) : (httpStatus >= 400 ? httpStatus : 502);
 };
 
-const request = async (url, priority) => {
-  await acquireSlot(priority);
-  let response = await send(url);
+const request = async (url, job) => {
+  await acquireSlot(job);
+  const response = await send(url);
   if (response.status === 429) {
-    await sleep(3 * SECOND);
-    await acquireSlot(priority);
-    response = await send(url);
+    // Asking again while blocked counts as another violation.
+    const now = Date.now();
+    writeUsage({ ...readUsage(now), blockedUntil: now + BLOCK_WAIT });
+    throw blockedError(BLOCK_WAIT);
   }
   let body = null;
   try { body = await response.json(); } catch { /* non-JSON body: handled below */ }
@@ -147,41 +188,48 @@ const request = async (url, priority) => {
   throw new APIError(`Sumber data sedang bermasalah (${status}). Coba lagi nanti.`, status);
 };
 
-// Two components asking for the same URL share one request. An aborted caller
-// stops waiting immediately; the shared request still finishes into the cache.
+// Two components asking for the same URL share one job. An aborted caller stops
+// waiting immediately; a request already sent still finishes into the cache.
 const inflight = new Map();
 
-const abortError = () => new DOMException('Aborted', 'AbortError');
-
-const untilAborted = (promise, signal) => {
-  if (!signal) return promise;
+const untilAborted = (job, signal) => {
+  if (!signal) return job.promise;
   return new Promise((resolve, reject) => {
-    const onAbort = () => reject(abortError());
+    const onAbort = () => {
+      job.callers -= 1;
+      reject(abortError());
+    };
     signal.addEventListener('abort', onAbort, { once: true });
-    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+    job.promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
   });
 };
 
 /**
  * GET a JSON endpoint through cache, dedupe and rate limiter.
  * @param {string} url
- * @param {{ priority?: boolean, signal?: AbortSignal }} [options]
+ * @param {{ priority?: boolean, background?: boolean, signal?: AbortSignal }} [options]
+ *   `priority` for playback and reading, `background` for work nobody waits for.
  */
-export const fetchJSON = async (url, { priority = false, signal } = {}) => {
+export const fetchJSON = async (url, { priority = false, background = false, signal } = {}) => {
   if (signal?.aborted) throw abortError();
   const cached = readCache(url);
   if (cached && Date.now() <= cached.expiry) return cached.data;
 
-  let pending = inflight.get(url);
-  if (!pending) {
-    pending = request(url, priority)
+  const limit = priority ? PRIORITY_LIMIT : background ? BACKGROUND_LIMIT : NORMAL_LIMIT;
+  let job = inflight.get(url);
+  if (job) {
+    job.callers += 1;
+    job.limit = Math.max(job.limit, limit);
+  } else {
+    job = { limit, callers: 1 };
+    inflight.set(url, job);
+    job.promise = request(url, job)
       .then((data) => { writeCache(url, data); return data; })
       .finally(() => inflight.delete(url));
-    inflight.set(url, pending);
   }
 
   try {
-    return await untilAborted(pending, signal);
+    return await untilAborted(job, signal);
   } catch (err) {
     const canServeStale = err?.name !== 'AbortError' && err?.statusCode !== 404
       && cached && Date.now() <= (cached.staleUntil ?? 0);

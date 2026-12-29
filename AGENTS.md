@@ -50,9 +50,11 @@ Operational notes for OpenCode sessions on this repo.
   only renders; keep provider quirks out of it.
 - `src/services/http.js` — the only fetch layer: two-layer cache (memory +
   localStorage under `fnk_cache_` keys), in-flight dedupe, global rate limiter
-  (40 req/min, 45 for `{ priority: true }`). Upstream reports failures inside
-  HTTP 200 bodies (`success: false`); those throw `APIError` and are never
-  cached. Expired list data is served while a source is down, streams are not.
+  (20 req/min, 25 for `{ priority: true }`, 10 for `{ background: true }`),
+  counted across tabs and reloads. A 429 stops every request for 90 seconds;
+  never retry one. Upstream reports failures inside HTTP 200 bodies
+  (`success: false`); those throw `APIError` and are never cached. Expired list
+  data is served while a source is down, streams are not.
 - `src/services/api.js` — endpoints and response normalizers. Comic list
   methods return `{ items, hasMore }`. Pass `{ priority: true }` for
   episode/server/chapter calls and `{ signal }` to support cancellation.
@@ -114,7 +116,9 @@ Operational notes for OpenCode sessions on this repo.
   Do not probe guessed paths, the upstream bans IPs for it.
   Genre filter takes numeric ids (`/genre/:id`); slugs resolve via `/genres`.
   Chapter lists + reader images are newest-first; nav derives from the list.
-  Free tier ~50 req/min — the in-app limiter targets 40 to stay clear of 429.
+  **Hard limit: 30 requests/minute per IP, and three violations mean a permanent
+  ban.** This covers manual tests too: never run scripts, browser checks and curl
+  loops against it in parallel, and prefer mocked answers.
 - Trakteer: `https://api.trakteer.id/v1/public`. Never call directly from
   the client — go through `/api/trakteer`. The API key must stay server-side.
 - Live site: `https://www.mrfunk.my.id` (canonical www host; non-www 307s).

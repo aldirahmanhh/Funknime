@@ -115,7 +115,7 @@ api/               # fungsi Vercel: login, sinkronisasi, proksi
 
 ## Credits
 
-- **API** — [Sankavollerei](https://www.sankavollerei.web.id) (gratis, rate limit 50 req/min)
+- **API** — [Sankavollerei](https://www.sankavollerei.web.id) (gratis, maksimal 30 permintaan per menit per IP; tiga pelanggaran berujung ban permanen)
 - **Donasi** — [Trakteer](https://teer.id/anrizz)
 - **Icons** — Inline SVG set buatan sendiri (tanpa dependency)
 
