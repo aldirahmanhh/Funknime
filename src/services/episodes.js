@@ -141,7 +141,7 @@ export const titleMatchScore = (query, candidate) => {
   return q.filter((t) => c.has(t)).length / Math.max(q.length, c.size);
 };
 
-const searchTitles = async (query, provider) => {
+export const searchTitles = async (query, provider) => {
   const data = (await animeAPI.search(query, provider))?.data;
   return provider === 'stream' ? (Array.isArray(data) ? data : []) : data?.animeList ?? [];
 };

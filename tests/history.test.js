@@ -22,6 +22,13 @@ test('re-adding an episode keeps its progress and moves it to the top', () => {
   assert.equal(first.currentTime, 600);
 });
 
+test('re-opening an episode without a poster keeps the known one', () => {
+  const store = createHistoryStore('k');
+  store.addToHistory(episode('a', { poster: 'https://p/a.jpg' }));
+  store.addToHistory(episode('a', { poster: '' }));
+  assert.equal(store.find('a').poster, 'https://p/a.jpg');
+});
+
 test('the oldest entries are evicted beyond the cap', () => {
   const store = createHistoryStore('k', 2);
   ['a', 'b', 'c'].forEach((id) => store.addToHistory(episode(id)));

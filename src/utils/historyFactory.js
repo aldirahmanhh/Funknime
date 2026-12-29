@@ -49,7 +49,7 @@ export const createHistoryStore = (key, max = 100, { migrateFrom, idField = 'epi
   };
   const find = (id) => getHistory().find((h) => h[idField] === id) ?? null;
 
-  /** Add an entry or move it to the top. Known progress is kept. */
+  /** Add an entry or move it to the top. Known progress and poster are kept. */
   const addToHistory = (item) => {
     if (!item?.[idField]) return;
     const list = getHistory();
@@ -57,6 +57,7 @@ export const createHistoryStore = (key, max = 100, { migrateFrom, idField = 'epi
     save([{
       ...known,
       ...item,
+      poster: item.poster || known?.poster || '',
       currentTime: known?.currentTime || item.currentTime || 0,
       duration: known?.duration || item.duration || 0,
       timestamp: Date.now(),
@@ -76,6 +77,10 @@ export const createHistoryStore = (key, max = 100, { migrateFrom, idField = 'epi
 
   const getProgress = (id) => find(id)?.currentTime ?? 0;
 
+  /** New poster for every matching entry. Order and dates stay as they are. */
+  const replacePoster = (matches, poster) =>
+    save(getHistory().map((h) => (matches(h) ? { ...h, poster } : h)));
+
   /** Remove every entry for which `matches(entry)` is true. */
   const removeWhere = (matches) => {
     const list = getHistory();
@@ -88,5 +93,5 @@ export const createHistoryStore = (key, max = 100, { migrateFrom, idField = 'epi
     save([]);
   };
 
-  return { getHistory, find, addToHistory, updateProgress, getProgress, removeWhere, clearHistory };
+  return { getHistory, find, addToHistory, updateProgress, getProgress, replacePoster, removeWhere, clearHistory };
 };

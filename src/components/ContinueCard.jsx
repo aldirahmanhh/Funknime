@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { recoverPoster } from '../services/posters';
 import Icon from './Icon';
 import Poster from './Poster';
 import './ContinueCard.css';
@@ -9,7 +10,9 @@ const KIND_LABEL = { anime: 'Anime', donghua: 'Donghua', komik: 'Komik' };
 const ContinueCard = ({ item, onRemove }) => (
   <div className="continue-card">
     <Link to={item.to} state={item.kind === 'komik' ? { komikSlug: item.slug } : undefined} className="continue-card__link">
-      <span className="continue-card__poster"><Poster kind={item.kind} slug={item.slug} src={item.poster} title={item.title} /></span>
+      <span className="continue-card__poster">
+        <Poster kind={item.kind} slug={item.slug} src={item.poster} title={item.title} onMissing={() => recoverPoster(item.kind, item.id)} />
+      </span>
       <span className="continue-card__text">
         <span className="continue-card__kind">{KIND_LABEL[item.kind]}</span>
         <span className="continue-card__title">{item.title}</span>

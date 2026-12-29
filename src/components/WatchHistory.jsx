@@ -1,5 +1,6 @@
 import { Link, useSearchParams } from 'react-router-dom';
 import { useUserData } from '../hooks/useUserData';
+import { recoverPoster } from '../services/posters';
 import { watchPath } from '../utils/continueList';
 import { formatTime } from '../utils/historyFactory';
 import { komikHistory } from '../utils/komikHistory';
@@ -57,7 +58,7 @@ const WatchHistory = () => {
           <div className="anime-grid">
             {items.map((item) => {
               const { key, ...props } = card(item);
-              return <PosterCard key={key} kind={tab} poster={item.poster} {...props} />;
+              return <PosterCard key={key} kind={tab} poster={item.poster} onPosterMissing={() => recoverPoster(tab, key)} {...props} />;
             })}
           </div>
           <div className="load-more">

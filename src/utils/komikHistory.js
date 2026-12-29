@@ -14,8 +14,8 @@ export const parseChapterNum = (chapterSlug) => {
 };
 
 /**
- * Remember the reading position. Unknown `poster`/`komikTitle` are left out so
- * they never erase values saved earlier.
+ * Remember the reading position. An unknown `komikTitle` is left out so it
+ * never erases the one saved earlier.
  */
 export const saveReadingPosition = ({
   komikSlug, chapterSlug, chapterTitle, nextChapterSlug, page, totalImages, komikTitle, poster,
@@ -28,7 +28,7 @@ export const saveReadingPosition = ({
     totalImages,
     lastPageIndex: page,
     scrollProgress: totalImages > 0 ? ((page + 1) / totalImages) * 100 : 0,
+    poster,
     ...(komikTitle ? { komikTitle } : {}),
-    ...(poster ? { poster } : {}),
   });
 };

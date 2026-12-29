@@ -82,9 +82,3 @@ export const posterPlaceholder = (title) => {
     + '</g></svg>',
   )}`;
 };
-
-/** `onError` for a plain <img>: show the placeholder once, never loop. */
-export const showPlaceholder = (title) => (e) => {
-  const placeholder = posterPlaceholder(title);
-  if (e.target.src !== placeholder) e.target.src = placeholder;
-};
