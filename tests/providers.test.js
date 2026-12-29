@@ -107,6 +107,7 @@ test('donghua posters are swapped in lists, episodes and details, never in the c
   assert.match(applyDonghuaPosters({ poster: 'old' }, posters, 'a').poster, /bx1/);
   assert.match(applyDonghuaPosters({ donghua_details: { slug: 'a', poster: 'old' } }, posters).donghua_details.poster, /bx1/);
   assert.equal(applyDonghuaPosters({ data: [{ slug: 'constructor', poster: 'keep' }] }, posters).data[0].poster, 'keep');
+  assert.equal(applyDonghuaPosters({}, { b: 'https://other/b.jpg' }, 'b').poster, 'https://other/b.jpg');
 });
 
 test('donghua titles match the right season, then the series, never a namesake', () => {
@@ -118,6 +119,7 @@ test('donghua titles match the right season, then the series, never a namesake',
   assert.deepEqual(match(['Perfect World Season 3']), { entry: three, exact: true });
   assert.equal(match(['Perfect World']).entry, one);
   assert.equal(match(['Unknown', '完美世界']).entry, one);
+  assert.equal(match(['Unknown', '完美世界 / 完美世界动画']).entry, one);
   assert.equal(match(['Perfect World Season 5']).exact, false);
   assert.equal(match(['Renegade Immortal']), null);
   assert.deepEqual(parseTitle('36 Cavalry'), { base: '36 cavalry', season: 1 });

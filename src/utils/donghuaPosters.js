@@ -1,7 +1,8 @@
 /**
  * Donghua posters. The provider's image host (anichin.moe) refuses requests
- * from other sites, so posters come from AniList through a prebuilt
- * slug → cover map. Refresh it with `npm run posters`.
+ * from other sites, so posters come from a prebuilt slug → cover map: an
+ * AniList file name, or a full URL for titles AniList does not have. Refresh
+ * it with `npm run posters`.
  */
 const COVER_BASE = 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/';
 
@@ -16,8 +17,11 @@ export const loadDonghuaPosters = () => {
   return pending;
 };
 
-export const donghuaPosterUrl = (posters, slug) =>
-  (Object.hasOwn(posters, slug ?? '') ? COVER_BASE + posters[slug] : null);
+export const donghuaPosterUrl = (posters, slug) => {
+  if (!Object.hasOwn(posters, slug ?? '')) return null;
+  const cover = posters[slug];
+  return cover.startsWith('https://') ? cover : COVER_BASE + cover;
+};
 
 /**
  * Swap posters throughout a donghua API answer without touching the cached

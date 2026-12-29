@@ -1,15 +1,16 @@
-import { showKey } from '../utils/continueList.js';
+import { normalizeKey } from '../utils/animeUtils.js';
 import { stripEpisodeSuffix } from '../utils/episode.js';
 import { komikHistory } from '../utils/komikHistory.js';
+import { getList, replaceListPoster } from '../utils/myList.js';
 import { animeHistory } from '../utils/watchHistory.js';
 import { comicAPI } from './api.js';
 import { ANIME_PROVIDERS, providerById } from './details.js';
 import { searchTitles, titleMatchScore } from './episodes.js';
 
 /**
- * Finds a new poster for history entries whose own is missing or dead:
- * providers move to new domains, and an episode can be saved while the detail
- * request fails. Donghua is absent because its only image host blocks us.
+ * Finds a new poster for saved titles whose own is missing or dead: providers
+ * move to new domains, and an episode can be saved while the detail request
+ * fails. Donghua is absent: its posters come from src/data/donghuaPosters.json.
  */
 
 // Old histories can hold many such titles. Spacing them out leaves the request
@@ -36,25 +37,36 @@ const firstPoster = async (sources) => {
 
 const unlessBroken = (poster, broken) => (poster === broken ? null : poster);
 
+/**
+ * `stores` are the places a title can be saved in, `keyOf` tells which title a
+ * saved entry belongs to. The same anime has another id on every provider, so
+ * there the name decides.
+ */
 const KINDS = {
   anime: {
-    store: animeHistory,
-    titleKey: showKey,
-    find: (entry, broken) => {
-      const title = stripEpisodeSuffix(entry.animeTitle || entry.episodeTitle);
-      const own = providerById(entry.provider) ?? ANIME_PROVIDERS[0];
+    key: ({ title }) => normalizeKey({ title }),
+    stores: [
+      { read: animeHistory.getHistory, replace: animeHistory.replacePoster, keyOf: (h) => normalizeKey({ title: h.animeTitle || h.episodeTitle }) },
+      { read: () => getList('anime'), replace: (...args) => replaceListPoster('anime', ...args), keyOf: normalizeKey },
+    ],
+    find: ({ slug, provider, title: saved }, broken) => {
+      const title = stripEpisodeSuffix(saved);
+      const own = providerById(provider) ?? ANIME_PROVIDERS[0];
       return firstPoster([
-        async () => unlessBroken((await own.fetchDetail(entry.animeId)).data?.poster, broken),
+        async () => unlessBroken((await own.fetchDetail(slug)).data?.poster, broken),
         ...ANIME_PROVIDERS.map(({ id }) => async () => bestPoster(await searchTitles(title, id), title, broken)),
       ]);
     },
   },
   komik: {
-    store: komikHistory,
-    titleKey: (entry) => entry.komikSlug,
-    find: (entry, broken) => firstPoster([
-      async () => unlessBroken((await comicAPI.getComicDetail(entry.komikSlug)).cover, broken),
-      async () => bestPoster((await comicAPI.searchComics(entry.komikTitle)).items, entry.komikTitle, broken),
+    key: ({ slug }) => slug,
+    stores: [
+      { read: komikHistory.getHistory, replace: komikHistory.replacePoster, keyOf: (h) => h.komikSlug },
+      { read: () => getList('komik'), replace: (...args) => replaceListPoster('komik', ...args), keyOf: (e) => e.id },
+    ],
+    find: ({ slug, title }, broken) => firstPoster([
+      async () => unlessBroken((await comicAPI.getComicDetail(slug)).cover, broken),
+      async () => bestPoster((await comicAPI.searchComics(title)).items, title, broken),
     ]),
   },
 };
@@ -62,24 +74,31 @@ const KINDS = {
 const tried = new Set();
 let queue = Promise.resolve();
 
-/** Replace the poster of history entry `id` and of its other episodes. Each poster is tried once per visit. */
-export const recoverPoster = async (kind, id) => {
-  const { store, titleKey, find } = KINDS[kind] ?? {};
-  const entry = store?.find(id);
-  if (!entry) return;
-  const title = titleKey(entry);
-  const broken = entry.poster || '';
-  const mark = (poster) => `${kind}:${title}:${poster}`;
+/**
+ * Replace a poster that does not load, everywhere the title is saved. Each
+ * poster is tried once per visit.
+ * @param {string} kind
+ * @param {{ slug: string, title: string, provider?: string, poster?: string }} item
+ */
+export const recoverPoster = async (kind, item) => {
+  if (!KINDS[kind]) return;
+  const { key: keyFor, stores, find } = KINDS[kind];
+  const key = keyFor(item);
+  const broken = item.poster || '';
+  const mark = (poster) => `${kind}:${key}:${poster}`;
   if (tried.has(mark(broken))) return;
   tried.add(mark(broken));
 
-  const save = (poster) => store.replacePoster((h) => titleKey(h) === title && (h.poster || '') === broken, poster);
-  const sibling = store.getHistory().find((h) => titleKey(h) === title && h.poster && !tried.has(mark(h.poster)));
-  if (sibling) {
-    save(sibling.poster);
+  const save = (poster) => stores.forEach(({ replace, keyOf }) =>
+    replace((entry) => keyOf(entry) === key && (entry.poster || '') === broken, poster));
+  const known = stores
+    .flatMap(({ read, keyOf }) => read().filter((entry) => keyOf(entry) === key))
+    .find(({ poster }) => poster && !tried.has(mark(poster)));
+  if (known) {
+    save(known.poster);
     return;
   }
-  const search = queue.then(() => find(entry, broken));
+  const search = queue.then(() => find(item, broken));
   queue = search.then(() => new Promise((resolve) => { setTimeout(resolve, PAUSE_MS); }));
   const poster = await search;
   if (poster) save(poster);

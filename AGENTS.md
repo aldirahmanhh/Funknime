@@ -69,8 +69,9 @@ Operational notes for OpenCode sessions on this repo.
   files and `/api/sync`, so it must stay free of browser and Node APIs.
 - `src/services/posters.js` — `recoverPoster(kind, id)` finds a new poster for
   history entries whose own is missing or dead (providers change domains).
-  Triggered by `onMissing` of `Poster.jsx`. Donghua is excluded: `anichin.moe`
-  answers 403 to everyone, so its art only comes from `donghuaPosters.json`.
+  Covers "Daftar Saya" too. Triggered by `onMissing` of `Poster.jsx`. Donghua is
+  excluded: `anichin.moe` answers 403 to everyone, so its art only comes from
+  `donghuaPosters.json`.
 - `src/utils/animeUtils.js` — `normalizeKey` + `mergeProviderLists` (exported
   alias `mergeAnimeLists`, which components import). Use these when merging
   Otakudesu + Samehadaku results. Do not re-implement inline (it used to be
@@ -85,7 +86,8 @@ Operational notes for OpenCode sessions on this repo.
   Its CSP `sandbox allow-scripts` keeps that HTML in an opaque origin; adding
   `allow-same-origin` would hand it our users' storage. It talks to `Watch`
   through `funknime:*` postMessages.
-- `src/data/donghuaPosters.json` — donghua slug → AniList cover. The provider's
+- `src/data/donghuaPosters.json` — donghua slug → AniList cover file, or a full
+  `https://` URL (Bangumi and others) where AniList has none. The provider's
   image host (anichin.moe) answers 403 to every other site. `npm run posters`
   adds new titles (~5–15 minutes); hand-corrected entries survive a rerun.
   Titles without a cover show a placeholder carrying their name.

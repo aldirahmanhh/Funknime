@@ -29,12 +29,17 @@ export const getList = (kind) => readList(KEYS[kind]).filter((e) => e?.id).map(w
 export const getListEntry = (kind, id) => getList(kind).find((e) => e.id === id) ?? null;
 
 export const animeListId = (provider, animeId) => `${provider}:${animeId}`;
+/** What an entry id stands for: { slug, provider? }. */
+export const parseListId = (kind, id) => {
+  if (kind !== 'anime') return { slug: id };
+  const cut = id.indexOf(':');
+  return { slug: id.slice(cut + 1), provider: id.slice(0, cut) };
+};
 
 /** Page of an entry. Built from the id, never from stored or imported URLs. */
 export const entryPath = (kind, id) => {
-  if (kind !== 'anime') return `/${kind}/${encodeURIComponent(id)}`;
-  const cut = id.indexOf(':');
-  return `/anime/${encodeURIComponent(id.slice(0, cut))}/${encodeURIComponent(id.slice(cut + 1))}`;
+  const { slug, provider } = parseListId(kind, id);
+  return `/${[kind, provider, slug].filter((part) => part !== undefined).map(encodeURIComponent).join('/')}`;
 };
 
 /** Add an entry or change its status. `entry`: { id, title, poster, latest? } */
@@ -47,13 +52,19 @@ export const saveToList = (kind, entry, status) => {
     ...known,
     id: entry.id,
     title: entry.title,
-    poster: entry.poster,
+    poster: entry.poster || known?.poster || '',
     status,
     savedAt: known?.savedAt ?? now,
     updatedAt: now,
     ...(latest == null ? {} : { latest, seen: latest }),
   };
   writeJSON(KEYS[kind], [next, ...list.filter((e) => e.id !== entry.id)].slice(0, MAX_ITEMS));
+};
+
+/** New poster for every matching entry. Order and dates stay as they are. */
+export const replaceListPoster = (kind, matches, poster) => {
+  const list = getList(kind);
+  if (list.some(matches)) writeJSON(KEYS[kind], list.map((e) => (matches(e) ? { ...e, poster } : e)));
 };
 
 export const removeFromList = (kind, id) => {

@@ -2,15 +2,16 @@
  * Refresh src/data/donghuaPosters.json: npm run posters
  *
  * The donghua provider's image host refuses requests from other sites, so
- * posters come from AniList. Doing the matching here instead of in the browser
- * keeps visitors clear of AniList's limit (30 requests/minute).
+ * posters come from AniList, or from Bangumi for titles AniList lacks. Doing
+ * the matching here instead of in the browser keeps visitors clear of
+ * AniList's limit (30 requests/minute).
  *
  * Existing entries are kept: a rerun only looks up new titles, and entries
  * corrected by hand survive. Review the printed matches before committing.
  */
 import { readFile, writeFile } from 'node:fs/promises';
 import { failureStatus } from '../src/services/http.js';
-import { createMatcher } from './donghuaMatch.mjs';
+import { createMatcher, namesOf } from './donghuaMatch.mjs';
 
 const OUT = new URL('../src/data/donghuaPosters.json', import.meta.url);
 const SOURCE = 'https://www.sankavollerei.web.id/anime/donghua';
@@ -73,6 +74,28 @@ const loadAniList = async () => {
   }
 };
 
+/** Exact match on Bangumi, in the shape of an AniList match. Null when there is none. */
+const findOnBangumi = async (texts) => {
+  for (const keyword of new Set(namesOf(texts))) {
+    await sleep(1000);
+    const res = await fetch('https://api.bgm.tv/v0/search/subjects?limit=10', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': 'mrfunk-posters (https://www.mrfunk.my.id)' },
+      body: JSON.stringify({ keyword, filter: { type: [2] } }),
+      signal: AbortSignal.timeout(30_000),
+    }).catch(() => null);
+    // A second source that is down only means fewer posters this time.
+    const subjects = res?.ok ? (await res.json()).data ?? [] : [];
+    const found = createMatcher(subjects.filter((s) => s.images?.common).map((s) => ({
+      title: { romaji: null, english: s.name_cn, native: s.name },
+      synonyms: [],
+      coverImage: { large: s.images.common },
+    })))(texts);
+    if (found?.exact) return found;
+  }
+  return null;
+};
+
 const posters = JSON.parse(await readFile(OUT, 'utf8').catch(() => '{}'));
 const catalogue = await loadCatalogue();
 const wanted = [...catalogue].filter(([slug]) => !posters[slug]);
@@ -85,13 +108,16 @@ for (const [slug, title] of wanted) {
   if (!found?.exact) {
     // The original title is only on the detail page, and matches far better.
     const detail = await getSource(`/detail/${encodeURIComponent(slug)}`);
-    found = match([title, detail?.alter_title]) ?? found;
+    const names = [title, detail?.alter_title];
+    found = match(names) ?? found;
+    if (!found?.exact) found = await findOnBangumi(names) ?? found;
   }
   const cover = found?.entry.coverImage.large;
-  if (cover?.startsWith(COVER_PREFIX)) {
-    posters[slug] = cover.slice(COVER_PREFIX.length);
-    const { english, romaji } = found.entry.title;
-    console.log(`${found.exact ? 'OK   ' : 'SERI '} ${title} -> ${english ?? romaji}`);
+  // AniList answers with a stock picture for entries without a cover.
+  if (cover && !cover.endsWith('/default.jpg')) {
+    posters[slug] = cover.startsWith(COVER_PREFIX) ? cover.slice(COVER_PREFIX.length) : cover;
+    const { english, romaji, native } = found.entry.title;
+    console.log(`${found.exact ? 'OK   ' : 'SERI '} ${title} -> ${english || romaji || native}`);
   } else {
     missing.push(`${slug} (${title})`);
   }

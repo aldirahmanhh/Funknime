@@ -18,6 +18,7 @@ const videoItem = (kind, entry) => {
   const label = number == null ? entry.episodeTitle || 'Episode' : `Episode ${finished ? number + 1 : number}`;
   return {
     kind,
+    provider: entry.provider,
     id: entry.episodeId,
     slug: entry.animeId,
     title: entry.animeTitle || entry.episodeTitle,

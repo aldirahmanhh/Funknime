@@ -18,6 +18,7 @@ const videoCard = (kind) => (item) => ({
 });
 const comicCard = (item) => ({
   key: item.komikSlug,
+  slug: item.komikSlug,
   to: `/komik/read/${item.chapterSlug}`,
   state: { komikSlug: item.komikSlug },
   title: item.komikTitle || item.chapterTitle,
@@ -58,7 +59,8 @@ const WatchHistory = () => {
           <div className="anime-grid">
             {items.map((item) => {
               const { key, ...props } = card(item);
-              return <PosterCard key={key} kind={tab} poster={item.poster} onPosterMissing={() => recoverPoster(tab, key)} {...props} />;
+              const { poster, provider } = item;
+              return <PosterCard key={key} kind={tab} poster={poster} onPosterMissing={() => recoverPoster(tab, { ...props, poster, provider })} {...props} />;
             })}
           </div>
           <div className="load-more">

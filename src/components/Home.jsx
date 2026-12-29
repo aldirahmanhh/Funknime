@@ -7,7 +7,8 @@ import { mergeAnimeLists } from '../utils/animeUtils';
 import { buildContinueList, showKey } from '../utils/continueList';
 import { todayName } from '../utils/days';
 import { komikHistory } from '../utils/komikHistory';
-import { entryPath, getList, hasNewEpisode, KINDS } from '../utils/myList';
+import { recoverPoster } from '../services/posters';
+import { entryPath, getList, hasNewEpisode, KINDS, parseListId } from '../utils/myList';
 import { animeHistory, donghuaHistory } from '../utils/watchHistory';
 import AnimeCard from './AnimeCard';
 import Billboard, { BillboardSkeleton } from './Billboard';
@@ -204,6 +205,7 @@ const Home = () => {
                 slug={entry.id}
                 title={entry.title}
                 poster={entry.poster}
+                onPosterMissing={() => recoverPoster(kind, { ...entry, ...parseListId(kind, entry.id) })}
                 meta={`${kind === 'komik' ? 'Chapter' : 'Episode'} ${entry.latest}`}
                 isNew
               />

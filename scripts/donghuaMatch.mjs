@@ -1,4 +1,4 @@
-/** Title matching between the donghua catalogue and AniList. */
+/** Title matching between the donghua catalogue and AniList or Bangumi. */
 
 const normalize = (text) => text
   .normalize('NFKD')
@@ -33,10 +33,10 @@ export const parseTitle = (title) => {
 
 const isUsable = (base) => base.length >= 4 || /\p{Script=Han}{2}/u.test(base);
 
-/** "Ancient Supremacy [Yishi Duzun]" and "A, B" each carry several names. */
-const namesOf = (texts) => texts
+/** "Ancient Supremacy [Yishi Duzun]", "A, B" and "A / B" each carry several names. */
+export const namesOf = (texts) => texts
   .filter(Boolean)
-  .flatMap((t) => [t, t.replace(/[[(].*?[\])]/g, ' '), ...[...t.matchAll(/[[(](.*?)[\])]/g)].map((m) => m[1]), ...t.split(/[,;，、|]/)])
+  .flatMap((t) => [t, t.replace(/[[(].*?[\])]/g, ' '), ...[...t.matchAll(/[[(](.*?)[\])]/g)].map((m) => m[1]), ...t.split(/[,;，、|]| \/ /)])
   .map((t) => t.trim())
   .filter(Boolean);
 

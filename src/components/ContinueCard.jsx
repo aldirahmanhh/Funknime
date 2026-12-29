@@ -11,7 +11,7 @@ const ContinueCard = ({ item, onRemove }) => (
   <div className="continue-card">
     <Link to={item.to} state={item.kind === 'komik' ? { komikSlug: item.slug } : undefined} className="continue-card__link">
       <span className="continue-card__poster">
-        <Poster kind={item.kind} slug={item.slug} src={item.poster} title={item.title} onMissing={() => recoverPoster(item.kind, item.id)} />
+        <Poster kind={item.kind} slug={item.slug} src={item.poster} title={item.title} onMissing={() => recoverPoster(item.kind, item)} />
       </span>
       <span className="continue-card__text">
         <span className="continue-card__kind">{KIND_LABEL[item.kind]}</span>

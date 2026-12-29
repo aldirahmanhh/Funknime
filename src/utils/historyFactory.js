@@ -78,8 +78,10 @@ export const createHistoryStore = (key, max = 100, { migrateFrom, idField = 'epi
   const getProgress = (id) => find(id)?.currentTime ?? 0;
 
   /** New poster for every matching entry. Order and dates stay as they are. */
-  const replacePoster = (matches, poster) =>
-    save(getHistory().map((h) => (matches(h) ? { ...h, poster } : h)));
+  const replacePoster = (matches, poster) => {
+    const list = getHistory();
+    if (list.some(matches)) save(list.map((h) => (matches(h) ? { ...h, poster } : h)));
+  };
 
   /** Remove every entry for which `matches(entry)` is true. */
   const removeWhere = (matches) => {

@@ -1,6 +1,7 @@
 import { Link, useSearchParams } from 'react-router-dom';
 import { useUserData } from '../hooks/useUserData';
-import { entryPath, getList, hasNewEpisode, KINDS, STATUSES, statusLabel } from '../utils/myList';
+import { recoverPoster } from '../services/posters';
+import { entryPath, getList, hasNewEpisode, KINDS, parseListId, STATUSES, statusLabel } from '../utils/myList';
 import Icon from './Icon';
 import ListButton from './ListButton';
 import PosterCard from './PosterCard';
@@ -69,6 +70,7 @@ const MyList = () => {
                 slug={entry.id}
                 title={entry.title}
                 poster={entry.poster}
+                onPosterMissing={() => recoverPoster(k, { ...entry, ...parseListId(k, entry.id) })}
                 isNew={hasNewEpisode(entry)}
                 meta={[KIND_LABEL[k], entry.latest && `${k === 'komik' ? 'Ch' : 'Ep'} ${entry.latest}`].filter(Boolean).join(' · ')}
               />
